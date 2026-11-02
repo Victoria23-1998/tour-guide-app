@@ -68,25 +68,38 @@ tour-guide-app/
 ├── backend/
 │   └── TourGuide.Api/    .NET Web API
 ├── frontend/             Angular app
+├── compose.yaml          Local MySQL (Docker)
 └── README.md
 ```
 
 ## Getting started
 
-Requirements: .NET SDK (LTS), Node.js (LTS), Angular CLI.
+Requirements: .NET SDK 10, Node.js (LTS), Docker Desktop.
+
+**1. Database (once).** Copy `.env.example` to `.env` and choose your own passwords. Then start MySQL and save the connection string as a user secret, so the password never goes into git:
 
 ```powershell
-# Backend
+docker compose up -d
+dotnet tool restore
+cd backend/TourGuide.Api
+dotnet user-secrets set "ConnectionStrings:TourGuide" "server=localhost;port=3306;database=tourguide;user=tourguide;password=<MYSQL_PASSWORD from .env>;Connect Timeout=5"
+dotnet ef database update
+```
+
+**2. Run the app** (two terminals):
+
+```powershell
+# Backend: http://localhost:5063
 cd backend/TourGuide.Api
 dotnet run
 
-# Frontend
+# Frontend: http://localhost:4200 (forwards /api to the backend)
 cd frontend
 npm install
-ng serve
+npm start
 ```
 
-Then open http://localhost:4200.
+Then open http://localhost:4200. Stop the database with `docker compose stop`.
 
 ## Development workflow
 

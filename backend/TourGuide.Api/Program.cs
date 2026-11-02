@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using TourGuide.Api.Cors;
+using TourGuide.Api.Data;
 using TourGuide.Api.Places;
 using TourGuide.Api.Wikipedia;
 
@@ -16,6 +17,10 @@ builder.Services.AddOptions<WikipediaOptions>()
     .ValidateOnStart();
 
 builder.Services.AddFrontendCors(builder.Configuration);
+
+builder.Services.AddTourGuideDatabase(builder.Configuration);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<IPlaceStore, PlaceStore>();
 
 builder.Services.AddHttpClient<IWikipediaClient, WikipediaClient>((services, client) =>
 {
