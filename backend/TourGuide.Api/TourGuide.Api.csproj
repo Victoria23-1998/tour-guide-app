@@ -5,6 +5,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UserSecretsId>2e384136-57e8-436c-b143-32974bee8339</UserSecretsId>
+    <!-- No TourGuide.Api.exe: Windows Smart App Control blocks unsigned exes, so `dotnet run`
+         starts the app through the signed dotnet.exe host instead. -->
+    <UseAppHost>false</UseAppHost>
   </PropertyGroup>
 
   <ItemGroup>
