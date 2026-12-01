@@ -1,5 +1,7 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using TourGuide.Api.Wikipedia;
 
 namespace TourGuide.Api.Places;
@@ -26,6 +28,7 @@ public static class PlacesEndpoints
         string? lon,
         string? radius,
         IWikipediaClient wikipedia,
+        IPlaceStore placeStore,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -37,10 +40,10 @@ public static class PlacesEndpoints
             return Results.ValidationProblem(errors);
         }
 
+        IReadOnlyList<NearbyPlace> places;
         try
         {
-            var places = await wikipedia.GetNearbyAsync(query.Lat, query.Lon, query.RadiusMeters, cancellationToken);
-            return Results.Ok(places);
+            places = await wikipedia.GetNearbyAsync(query.Lat, query.Lon, query.RadiusMeters, cancellationToken);
         }
         // TaskCanceledException is the HttpClient timeout, unless the caller cancelled the request.
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException
@@ -53,6 +56,22 @@ public static class PlacesEndpoints
                 title: "Wikipedia is not available",
                 detail: "Could not get nearby places right now. Please try again later.");
         }
+
+        // Saving is best effort: the user still gets the places if the database is down,
+        // or if a parallel request inserted the same place first. Only database errors are caught;
+        // a bug in our code (e.g. a query EF can't translate) must fail loudly, not hide as a warning.
+        try
+        {
+            await placeStore.SaveAsync(places, cancellationToken);
+        }
+        catch (Exception ex) when (ex is DbException or DbUpdateException
+                                   && !cancellationToken.IsCancellationRequested)
+        {
+            // Don't log lat/lon here either.
+            logger.LogWarning(ex, "Could not save {Count} nearby places", places.Count);
+        }
+
+        return Results.Ok(places);
     }
 
     public record NearbyQuery(double Lat, double Lon, int RadiusMeters);

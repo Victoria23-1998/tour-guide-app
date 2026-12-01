@@ -1,0 +1,23 @@
+# Local MySQL for development: `docker compose up -d` (start), `docker compose stop` (stop).
+# Passwords come from .env (copy .env.example and change them). .env is not committed.
+services:
+  mysql:
+    image: mysql:8.4
+    ports:
+      # 127.0.0.1 only: other devices on the Wi-Fi (e.g. the phone) must not reach the database.
+      - '127.0.0.1:3306:3306'
+    environment:
+      MYSQL_DATABASE: tourguide
+      MYSQL_USER: tourguide
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', 'localhost']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  mysql-data:

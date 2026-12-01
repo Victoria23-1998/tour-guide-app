@@ -13,8 +13,13 @@ An audio tour guide PWA: the phone sends GPS coordinates, the backend finds near
   - OpenAPI is served at `/openapi/v1.json` in Development.
   - CORS allows only the origins in `Cors:AllowedOrigins` (default `http://localhost:4200`), GET only. The setup is in [Cors/CorsExtensions.cs](backend/TourGuide.Api/Cors/CorsExtensions.cs). Origins must be `scheme://host[:port]` with no trailing slash, or the app does not start.
   - `UseHttpsRedirection()` runs only outside Development. In Development, a redirect to `https://localhost:7072` would reach the browser through the Angular dev proxy and break it.
-  - Not built yet: EF Core, MySQL and the AI integration.
-  - Tests live in [TourGuide.Api.Tests](backend/TourGuide.Api.Tests/) (xUnit + `WebApplicationFactory<Program>`).
+  - **MySQL 8.4** runs locally in Docker ([compose.yaml](compose.yaml), passwords in a git-ignored `.env`). EF Core uses Oracle's `MySql.EntityFrameworkCore` provider (`UseMySQL`), because Pomelo has no EF Core 10 version. [TourGuideDbContext](backend/TourGuide.Api/Data/TourGuideDbContext.cs) has `Places` (PK = Wikipedia `PageId`) and `Stories` (unique on `PageId` + `Language`). Migrations are in `Data/Migrations/`.
+  - The connection string is `ConnectionStrings:TourGuide`, from **user-secrets** in development and never from `appsettings.json`. It is validated on start (`DatabaseOptions`).
+  - `/api/places/nearby` saves the returned places through `IPlaceStore`, as best effort: a database error (`DbException`/`DbUpdateException`) logs a warning and still returns 200. Other exceptions are bugs and return 500.
+  - **Privacy:** we store places, never the user's position, and the `Places` and `Stories` tables have **no timestamps**. The times when nearby places were saved or stories were created would reveal where a user walked. Don't add timestamp columns without a privacy review.
+  - MySQL in `compose.yaml` is bound to `127.0.0.1`, so other devices on the LAN (the phone) can't reach it.
+  - Not built yet: the AI integration and the story endpoint.
+  - Tests live in [TourGuide.Api.Tests](backend/TourGuide.Api.Tests/) (xUnit + [TourGuideApiFactory](backend/TourGuide.Api.Tests/TourGuideApiFactory.cs), which swaps MySQL for SQLite in memory).
 - **Frontend** ([frontend/](frontend/)): Angular **22**, standalone components, signals, no NgModules. `routes` is empty. Tailwind CSS **v4** is wired through PostCSS ([.postcssrc.json](frontend/.postcssrc.json), `@import 'tailwindcss'` in [styles.css](frontend/src/styles.css)); there is no `tailwind.config.js`. PWA support (service worker/manifest) is not added yet.
   - [App](frontend/src/app/app.ts) is a full-screen map with a floating header and one bottom message at a time: location problems, the selected place card, a places error, or loading and empty pills.
   - [UserLocation](frontend/src/app/location/user-location.ts) wraps `navigator.geolocation.watchPosition` and exposes `position` and `status` signals.
@@ -44,6 +49,15 @@ dotnet test TourGuide.slnx --filter "FullyQualifiedName~PlacesEndpointsTests"   
 
 If a running `dotnet run` locks `bin/`, build somewhere else with `--artifacts-path <temp dir>`.
 
+Database (MySQL in Docker from the repo root, EF Core from `backend`). `dotnet-ef` is a local tool, so run `dotnet tool restore` once:
+
+```powershell
+docker compose up -d          # start MySQL (needs .env, copy .env.example)
+docker compose stop           # stop it
+dotnet ef migrations add <Name> --project TourGuide.Api --output-dir Data/Migrations
+dotnet ef database update --project TourGuide.Api
+```
+
 Frontend (from `frontend`):
 
 ```powershell
@@ -68,7 +82,7 @@ npx prettier --write .
   - Never log user coordinates. They are personal data.
   - Format numbers in URLs with `CultureInfo.InvariantCulture`. The dev machine uses the Spanish locale, which would turn decimal points into commas.
   - Wikipedia requires a descriptive `User-Agent`.
-- **Backend tests:** use a fake `HttpMessageHandler` for client tests and replace the interface in DI for endpoint tests. Tests never call the real network.
+- **Backend tests:** use a fake `HttpMessageHandler` for client tests and replace the interface in DI for endpoint tests. Tests never call the real network or MySQL. Endpoint tests use `IClassFixture<TourGuideApiFactory>`, which shares one SQLite database per test class, so use page ids that no other test in the class uses. Store tests create their own SQLite connection.
 - **Frontend tests:** Vitest globals (`describe`/`it`/`expect`/`vi`) with Angular `TestBed`. jsdom has no WebGL or real geolocation: fake `navigator` with `vi.stubGlobal`, provide a fake `UserLocation`, and replace `TourMap` with a stub component that has the same inputs and outputs (see [app.spec.ts](frontend/src/app/app.spec.ts)). For HTTP, use `provideHttpClientTesting()` and `HttpTestingController`. After a signal change, an `httpResource` needs `TestBed.tick()` plus one macrotask before you check the result, and `whenStable()` hangs while a test request is still pending (see [nearby-places.spec.ts](frontend/src/app/places/nearby-places.spec.ts)).
 - **Workflow:** one GitHub issue per feature, work on a branch, merge to `main` through small, focused pull requests.
 - The repo is developed on Windows. Use PowerShell syntax in docs.

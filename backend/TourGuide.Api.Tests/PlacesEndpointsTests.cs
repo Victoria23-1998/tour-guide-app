@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -10,9 +10,75 @@ using TourGuide.Api.Wikipedia;
 
 namespace TourGuide.Api.Tests;
 
-public class PlacesEndpointsTests(WebApplicationFactory<Program> factory)
-    : IClassFixture<WebApplicationFactory<Program>>
+public class PlacesEndpointsTests(TourGuideApiFactory factory) : IClassFixture<TourGuideApiFactory>
 {
+    [Fact]
+    public async Task Nearby_SavesPlaces_WithoutDuplicates()
+    {
+        // Page ids that no other test in this class uses, because the database is shared.
+        var fake = new FakeWikipediaClient
+        {
+            Places =
+            [
+                new NearbyPlace(9001, "Puerta del Sol", 40.4169, -3.7035, 25.1),
+                new NearbyPlace(9002, "Plaza Mayor", 40.4155, -3.7074, 360),
+            ],
+        };
+        var client = CreateClient(fake);
+
+        await client.GetAsync("/api/places/nearby?lat=40.4168&lon=-3.7038");
+        var response = await client.GetAsync("/api/places/nearby?lat=40.4168&lon=-3.7038");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var db = factory.CreateDbContext();
+        var titles = db.Places.Where(p => p.PageId >= 9001 && p.PageId <= 9002)
+            .OrderBy(p => p.PageId).Select(p => p.Title).ToList();
+        Assert.Equal(["Puerta del Sol", "Plaza Mayor"], titles);
+    }
+
+    [Fact]
+    public async Task Nearby_ReturnsPlaces_WhenTheDatabaseFails()
+    {
+        var fake = new FakeWikipediaClient
+        {
+            Places = [new NearbyPlace(1, "Puerta del Sol", 40.4169, -3.7035, 25.1)],
+        };
+        var client = CreateClient(fake, new FailingPlaceStore(new DbUpdateException("database is down")));
+
+        var response = await client.GetAsync("/api/places/nearby?lat=40.4168&lon=-3.7038");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var places = await response.Content.ReadFromJsonAsync<List<NearbyPlace>>();
+        Assert.Equal("Puerta del Sol", Assert.Single(places!).Title);
+    }
+
+    [Fact]
+    public async Task Nearby_DoesNotHideBugs_InTheSaveCode()
+    {
+        var fake = new FakeWikipediaClient
+        {
+            Places = [new NearbyPlace(1, "Puerta del Sol", 40.4169, -3.7035, 25.1)],
+        };
+        var client = CreateClient(fake, new FailingPlaceStore(new InvalidOperationException("bug")));
+
+        var response = await client.GetAsync("/api/places/nearby?lat=40.4168&lon=-3.7038");
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+    }
+
+    [Fact]
+    public void App_DoesNotStart_WithoutConnectionString()
+    {
+        var badFactory = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, config) =>
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:TourGuide"] = "",
+                })));
+
+        Assert.Throws<OptionsValidationException>(() => badFactory.CreateClient());
+    }
+
     [Fact]
     public async Task Nearby_ReturnsPlaces()
     {
@@ -90,10 +156,23 @@ public class PlacesEndpointsTests(WebApplicationFactory<Program> factory)
         Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
     }
 
-    private HttpClient CreateClient(IWikipediaClient wikipedia) =>
+    private HttpClient CreateClient(IWikipediaClient wikipedia, IPlaceStore? placeStore = null) =>
         factory.WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services => services.AddSingleton(wikipedia)))
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton(wikipedia);
+                if (placeStore is not null)
+                {
+                    services.AddSingleton(placeStore);
+                }
+            }))
         .CreateClient();
+
+    private class FailingPlaceStore(Exception error) : IPlaceStore
+    {
+        public Task SaveAsync(IReadOnlyList<NearbyPlace> places, CancellationToken cancellationToken = default) =>
+            Task.FromException(error);
+    }
 
     private class FakeWikipediaClient : IWikipediaClient
     {

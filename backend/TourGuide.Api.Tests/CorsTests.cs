@@ -1,6 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 using System.Net;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -10,8 +9,8 @@ using TourGuide.Api.Wikipedia;
 
 namespace TourGuide.Api.Tests;
 
-public class CorsTests(WebApplicationFactory<Program> factory)
-    : IClassFixture<WebApplicationFactory<Program>>
+public class CorsTests(TourGuideApiFactory factory)
+    : IClassFixture<TourGuideApiFactory>
 {
     private const string FrontendOrigin = "http://localhost:4200";
     private const string NearbyUrl = "/api/places/nearby?lat=40.4168&lon=-3.7038";
