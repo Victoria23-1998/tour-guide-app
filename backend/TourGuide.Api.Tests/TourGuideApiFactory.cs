@@ -36,8 +36,9 @@ public class TourGuideApiFactory : WebApplicationFactory<Program>
         {
             connection.Open();
         }
-        using var scope = host.Services.CreateScope();
-        scope.ServiceProvider.GetRequiredService<TourGuideDbContext>().Database.EnsureCreated();
+        // Through our own connection, not the host's DbContext, which a test may have replaced.
+        using var db = CreateDbContext();
+        db.Database.EnsureCreated();
         return host;
     }
 

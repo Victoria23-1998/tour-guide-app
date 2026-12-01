@@ -86,7 +86,14 @@ dotnet user-secrets set "ConnectionStrings:TourGuide" "server=localhost;port=330
 dotnet ef database update
 ```
 
-**2. Run the app** (two terminals):
+**2. AI key (once).** Stories are written by Claude. Create an API key at https://console.anthropic.com and save it as a user secret (it stays on the server and never reaches the app):
+
+```powershell
+cd backend/TourGuide.Api
+dotnet user-secrets set "Anthropic:ApiKey" "sk-ant-..."
+```
+
+**3. Run the app** (two terminals):
 
 ```powershell
 # Backend: http://localhost:5063

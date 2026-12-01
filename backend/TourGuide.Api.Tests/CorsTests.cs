@@ -89,7 +89,7 @@ public class CorsTests(TourGuideApiFactory factory)
     {
         var client = factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
-                services.AddSingleton<IWikipediaClient>(new EmptyWikipediaClient())))
+                services.AddSingleton<IWikipediaClient>(new FakeWikipediaClient())))
             .CreateClient();
 
         var request = new HttpRequestMessage(method, NearbyUrl);
@@ -99,12 +99,5 @@ public class CorsTests(TourGuideApiFactory factory)
             request.Headers.Add("Access-Control-Request-Method", requestMethod);
         }
         return await client.SendAsync(request);
-    }
-
-    private class EmptyWikipediaClient : IWikipediaClient
-    {
-        public Task<IReadOnlyList<NearbyPlace>> GetNearbyAsync(
-            double lat, double lon, int radiusMeters, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<NearbyPlace>>([]);
     }
 }

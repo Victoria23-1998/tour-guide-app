@@ -1,7 +1,10 @@
+using Anthropic;
 using Microsoft.Extensions.Options;
+using TourGuide.Api.Ai;
 using TourGuide.Api.Cors;
 using TourGuide.Api.Data;
 using TourGuide.Api.Places;
+using TourGuide.Api.Stories;
 using TourGuide.Api.Wikipedia;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -29,6 +32,23 @@ builder.Services.AddHttpClient<IWikipediaClient, WikipediaClient>((services, cli
     client.Timeout = TimeSpan.FromSeconds(10);
 });
 
+builder.Services.AddOptions<AiOptions>()
+    .Bind(builder.Configuration.GetSection(AiOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+// One client for the whole app; it is thread-safe and reuses connections.
+builder.Services.AddSingleton(services =>
+{
+    var options = services.GetRequiredService<IOptions<AiOptions>>().Value;
+    var timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
+    // Without a configured key, the SDK reads ANTHROPIC_API_KEY from the environment.
+    return string.IsNullOrWhiteSpace(options.ApiKey)
+        ? new AnthropicClient { Timeout = timeout, MaxRetries = 1 }
+        : new AnthropicClient { ApiKey = options.ApiKey, Timeout = timeout, MaxRetries = 1 };
+});
+builder.Services.AddScoped<IStoryWriter, ClaudeStoryWriter>();
+
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
@@ -46,6 +66,7 @@ else
 app.UseCors();
 
 app.MapPlacesEndpoints();
+app.MapStoryEndpoints();
 
 app.Run();
 

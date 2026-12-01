@@ -173,20 +173,4 @@ public class PlacesEndpointsTests(TourGuideApiFactory factory) : IClassFixture<T
         public Task SaveAsync(IReadOnlyList<NearbyPlace> places, CancellationToken cancellationToken = default) =>
             Task.FromException(error);
     }
-
-    private class FakeWikipediaClient : IWikipediaClient
-    {
-        public List<NearbyPlace> Places { get; init; } = [];
-        public Exception? Error { get; init; }
-        public int? LastRadius { get; private set; }
-
-        public Task<IReadOnlyList<NearbyPlace>> GetNearbyAsync(
-            double lat, double lon, int radiusMeters, CancellationToken cancellationToken = default)
-        {
-            LastRadius = radiusMeters;
-            return Error is null
-                ? Task.FromResult<IReadOnlyList<NearbyPlace>>(Places)
-                : Task.FromException<IReadOnlyList<NearbyPlace>>(Error);
-        }
-    }
 }
