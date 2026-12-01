@@ -17,9 +17,18 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
     private static WikipediaArticle Article(int pageId, string title = "Puerta del Sol") =>
         new(pageId, title, "The Puerta del Sol is a public square in Madrid.", 40.4169, -3.7035);
 
+    // A place the app has shown: /nearby saved it.
+    private void SeedPlace(int pageId, string title = "Puerta del Sol")
+    {
+        using var db = factory.CreateDbContext();
+        db.Places.Add(new Place { PageId = pageId, Title = title, Lat = 40.4169, Lon = -3.7035 });
+        db.SaveChanges();
+    }
+
     [Fact]
     public async Task Story_IsGeneratedOnce_ThenServedFromTheDatabase()
     {
+        SeedPlace(101);
         var wikipedia = new FakeWikipediaClient { Articles = { [101] = Article(101) } };
         var writer = new FakeStoryWriter();
         var client = CreateClient(wikipedia, writer);
@@ -35,18 +44,17 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
         Assert.Equal(1, wikipedia.ArticleCalls);
 
         using var db = factory.CreateDbContext();
-        var story = db.Stories.Include(s => s.Place).Single(s => s.PageId == 101);
+        var story = db.Stories.Single(s => s.PageId == 101);
         Assert.Equal("en", story.Language);
         Assert.Equal("fake-model", story.Model);
-        Assert.Equal(40.4169, story.Place.Lat);
     }
 
     [Fact]
     public async Task Story_SavedEarlier_DoesNotCallWikipediaOrTheAi()
     {
+        SeedPlace(102, "Plaza Mayor");
         using (var db = factory.CreateDbContext())
         {
-            db.Places.Add(new Place { PageId = 102, Title = "Plaza Mayor", Lat = 40.4155, Lon = -3.7074 });
             db.Stories.Add(new Story { PageId = 102, Language = "en", Text = "Saved story.", Model = "m" });
             db.SaveChanges();
         }
@@ -63,11 +71,26 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
     }
 
     [Fact]
-    public async Task Story_ForUnknownPage_IsNotFound()
+    public async Task Story_ForAPlaceTheAppNeverShowed_IsNotFound_WithoutCallingWikipediaOrTheAi()
     {
+        // The article exists, but /nearby never returned this place, so it's not in the database.
+        var wikipedia = new FakeWikipediaClient { Articles = { [103] = Article(103) } };
         var writer = new FakeStoryWriter();
 
-        var response = await CreateClient(new FakeWikipediaClient(), writer).GetAsync("/api/places/103/story");
+        var response = await CreateClient(wikipedia, writer).GetAsync("/api/places/103/story");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(0, wikipedia.ArticleCalls);
+        Assert.Equal(0, writer.Calls);
+    }
+
+    [Fact]
+    public async Task Story_WhenWikipediaHasNoArticle_IsNotFound()
+    {
+        SeedPlace(109);
+        var writer = new FakeStoryWriter();
+
+        var response = await CreateClient(new FakeWikipediaClient(), writer).GetAsync("/api/places/109/story");
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal(0, writer.Calls);
@@ -87,6 +110,7 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
     [Fact]
     public async Task Story_ReturnsBadGateway_WhenWikipediaFails()
     {
+        SeedPlace(104);
         var wikipedia = new FakeWikipediaClient { Error = new HttpRequestException("boom") };
 
         var response = await CreateClient(wikipedia, new FakeStoryWriter()).GetAsync("/api/places/104/story");
@@ -97,6 +121,7 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
     [Fact]
     public async Task Story_ReturnsBadGateway_WhenTheAiFails_AndSavesNothing()
     {
+        SeedPlace(105);
         var wikipedia = new FakeWikipediaClient { Articles = { [105] = Article(105) } };
         var writer = new FakeStoryWriter { Error = new StoryWriterException("down") };
 
@@ -110,6 +135,7 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
     [Fact]
     public async Task Story_SavedByAParallelRequest_IsReturnedInsteadOfOurs()
     {
+        SeedPlace(106);
         var wikipedia = new FakeWikipediaClient { Articles = { [106] = Article(106) } };
         // While "we" wait for the AI, another request saves its story for the same place.
         var writer = new RacingStoryWriter(factory);
@@ -125,6 +151,7 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
     [Fact]
     public async Task Story_UsesTheConfiguredWikipediaHost_ForTheLink()
     {
+        SeedPlace(107);
         var wikipedia = new FakeWikipediaClient { Articles = { [107] = Article(107) } };
         var client = factory.WithWebHostBuilder(builder =>
         {
@@ -162,6 +189,22 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
         Assert.Equal(0, writer.Calls);
     }
 
+    [Fact]
+    public async Task Story_IsRateLimited()
+    {
+        // A fresh host, so other tests' requests don't count against this limit.
+        var client = CreateClient(new FakeWikipediaClient(), new FakeStoryWriter());
+
+        for (var i = 0; i < StoryEndpoints.RequestsPerMinute; i++)
+        {
+            var allowed = await client.GetAsync("/api/places/110/story");
+            Assert.NotEqual(HttpStatusCode.TooManyRequests, allowed.StatusCode);
+        }
+        var rejected = await client.GetAsync("/api/places/110/story");
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
+    }
+
     private HttpClient CreateClient(IWikipediaClient wikipedia, IStoryWriter writer) =>
         factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
@@ -174,7 +217,6 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
         public Task<WrittenStory> WriteAsync(WikipediaArticle article, CancellationToken cancellationToken = default)
         {
             using var db = factory.CreateDbContext();
-            db.Places.Add(new Place { PageId = article.PageId, Title = article.Title });
             db.Stories.Add(new Story
             {
                 PageId = article.PageId, Language = "en", Text = "The other request's story.", Model = "other",

@@ -1,10 +1,5 @@
-using System.ComponentModel.DataAnnotations;
 using System.Net;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
-using TourGuide.Api.Cors;
-using TourGuide.Api.Places;
 using TourGuide.Api.Wikipedia;
 
 namespace TourGuide.Api.Tests;
@@ -54,35 +49,7 @@ public class CorsTests(TourGuideApiFactory factory)
         Assert.DoesNotContain("POST", allowed);
     }
 
-    [Theory]
-    [InlineData("http://localhost:4200/")]
-    [InlineData("http://localhost:4200/app")]
-    [InlineData("localhost:4200")]
-    [InlineData("ftp://localhost:4200")]
-    [InlineData("")]
-    public void App_DoesNotStart_WithInvalidOrigin(string origin)
-    {
-        var badFactory = factory.WithWebHostBuilder(builder =>
-            builder.ConfigureAppConfiguration((_, config) =>
-                config.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["Cors:AllowedOrigins:0"] = origin,
-                })));
-
-        Assert.Throws<OptionsValidationException>(() => badFactory.CreateClient());
-    }
-
-    [Fact]
-    public void Settings_WithNoOrigins_AreInvalid()
-    {
-        // An empty array can't be expressed by overriding configuration, so validate directly.
-        var settings = new CorsSettings { AllowedOrigins = [] };
-
-        var valid = Validator.TryValidateObject(
-            settings, new ValidationContext(settings), [], validateAllProperties: true);
-
-        Assert.False(valid);
-    }
+    // Invalid origins are tested in ConfigValidationTests.
 
     private async Task<HttpResponseMessage> SendAsync(
         HttpMethod method, string origin, string? requestMethod = null)

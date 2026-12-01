@@ -31,20 +31,24 @@ public class TourGuideApiFactory : WebApplicationFactory<Program>
     protected override IHost CreateHost(IHostBuilder builder)
     {
         var host = base.CreateHost(builder);
-        // WithWebHostBuilder copies share this method and connection, so open it only once.
+        // Through our own connection, not the host's DbContext, which a test may have replaced.
+        using var db = CreateDbContext();
+        return host;
+    }
+
+    // A fresh context to seed data or check what the API saved. The first call creates the tables,
+    // so a test can seed data before it starts a client.
+    public TourGuideDbContext CreateDbContext()
+    {
+        // WithWebHostBuilder copies share this connection, so open it only once.
         if (connection.State != System.Data.ConnectionState.Open)
         {
             connection.Open();
         }
-        // Through our own connection, not the host's DbContext, which a test may have replaced.
-        using var db = CreateDbContext();
+        var db = new TourGuideDbContext(new DbContextOptionsBuilder<TourGuideDbContext>().UseSqlite(connection).Options);
         db.Database.EnsureCreated();
-        return host;
+        return db;
     }
-
-    // A fresh context to check what the API saved.
-    public TourGuideDbContext CreateDbContext() =>
-        new(new DbContextOptionsBuilder<TourGuideDbContext>().UseSqlite(connection).Options);
 
     protected override void Dispose(bool disposing)
     {

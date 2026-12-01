@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Text.Json;
+using System.Threading.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using TourGuide.Api.Ai;
@@ -8,14 +9,30 @@ using TourGuide.Api.Wikipedia;
 
 namespace TourGuide.Api.Stories;
 
+// Logs never name the page: a page id with a log timestamp would show where a user was and when.
 public static class StoryEndpoints
 {
     // The MVP is English only (see README "Out of scope").
     public const string Language = "en";
 
+    // Stories cost money, so each client IP gets a limited number per minute.
+    public const string RateLimitPolicy = "stories";
+    public const int RequestsPerMinute = 20;
+
+    public static IServiceCollection AddStoryRateLimiter(this IServiceCollection services) =>
+        services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.AddPolicy(RateLimitPolicy, context => RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = RequestsPerMinute, Window = TimeSpan.FromMinutes(1) }));
+        });
+
     public static IEndpointRouteBuilder MapStoryEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/places/{pageId:int:min(1)}/story", GetStoryAsync).WithName("GetPlaceStory");
+        app.MapGet("/api/places/{pageId:int:min(1)}/story", GetStoryAsync)
+            .WithName("GetPlaceStory")
+            .RequireRateLimiting(RateLimitPolicy);
         return app;
     }
 
@@ -35,10 +52,14 @@ public static class StoryEndpoints
 
         // 1. Cache first: each story is generated once. If the database is down we stop here,
         // because a story we can't save would be paid for again on every request.
+        Place? place;
         Story? saved;
         try
         {
-            saved = await FindStoryAsync(db, pageId, cancellationToken);
+            // Only places the app has shown (saved by /nearby) get a story. Otherwise anyone could
+            // spend our AI budget by asking for stories of random Wikipedia page ids.
+            place = await db.Places.AsNoTracking().FirstOrDefaultAsync(p => p.PageId == pageId, cancellationToken);
+            saved = place is null ? null : await FindStoryAsync(db, pageId, cancellationToken);
         }
         catch (DbException ex)
         {
@@ -49,9 +70,14 @@ public static class StoryEndpoints
                 detail: "Please try again in a moment.");
         }
 
+        if (place is null)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Place not found");
+        }
+
         if (saved is not null)
         {
-            return Results.Ok(new StoryResponse(pageId, saved.Place.Title, saved.Text, articleUrl));
+            return Results.Ok(new StoryResponse(pageId, place.Title, saved.Text, articleUrl));
         }
 
         // 2. Wikipedia article.
@@ -64,7 +90,7 @@ public static class StoryEndpoints
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException
                                    && !cancellationToken.IsCancellationRequested)
         {
-            logger.LogError(ex, "Could not get Wikipedia article {PageId}", pageId);
+            logger.LogError(ex, "Could not get a Wikipedia article");
             return Results.Problem(
                 statusCode: StatusCodes.Status502BadGateway,
                 title: "Wikipedia is not available",
@@ -94,66 +120,47 @@ public static class StoryEndpoints
         // 4. Save it. If saving fails, still give the user the story we paid for.
         try
         {
-            var text = await SaveStoryAsync(db, article, written, cancellationToken);
-            return Results.Ok(new StoryResponse(pageId, article.Title, text, articleUrl));
+            var text = await SaveStoryAsync(db, pageId, written, cancellationToken);
+            return Results.Ok(new StoryResponse(pageId, place.Title, text, articleUrl));
         }
         catch (Exception ex) when (ex is DbException or DbUpdateException && !cancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "Could not save the story for page {PageId}", pageId);
-            return Results.Ok(new StoryResponse(pageId, article.Title, written.Text, articleUrl));
+            logger.LogWarning(ex, "Could not save a story");
+            return Results.Ok(new StoryResponse(pageId, place.Title, written.Text, articleUrl));
         }
     }
 
     private static Task<Story?> FindStoryAsync(TourGuideDbContext db, int pageId, CancellationToken cancellationToken) =>
         db.Stories
-            .Include(story => story.Place)
             .AsNoTracking()
             .FirstOrDefaultAsync(story => story.PageId == pageId && story.Language == Language, cancellationToken);
 
     // Returns the saved text: ours, or the one a parallel request saved first.
     private static async Task<string> SaveStoryAsync(
-        TourGuideDbContext db, WikipediaArticle article, WrittenStory written, CancellationToken cancellationToken)
+        TourGuideDbContext db, int pageId, WrittenStory written, CancellationToken cancellationToken)
     {
-        for (var attempt = 1; ; attempt++)
+        db.Stories.Add(new Story
         {
-            if (!await db.Places.AnyAsync(place => place.PageId == article.PageId, cancellationToken))
-            {
-                db.Places.Add(new Place
-                {
-                    PageId = article.PageId,
-                    Title = article.Title.Length <= Place.TitleMaxLength
-                        ? article.Title
-                        : article.Title[..Place.TitleMaxLength],
-                    Lat = article.Lat ?? 0,
-                    Lon = article.Lon ?? 0,
-                });
-            }
+            PageId = pageId,
+            Language = Language,
+            Text = written.Text,
+            Model = DbText.Truncate(written.Model, Story.ModelMaxLength),
+        });
 
-            db.Stories.Add(new Story
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            return written.Text;
+        }
+        catch (DbUpdateException)
+        {
+            // The unique index on (PageId, Language): a parallel request saved its story first.
+            db.ChangeTracker.Clear();
+            if (await FindStoryAsync(db, pageId, cancellationToken) is { } existing)
             {
-                PageId = article.PageId,
-                Language = Language,
-                Text = written.Text,
-                Model = written.Model.Length <= Story.ModelMaxLength
-                    ? written.Model
-                    : written.Model[..Story.ModelMaxLength],
-            });
-
-            try
-            {
-                await db.SaveChangesAsync(cancellationToken);
-                return written.Text;
+                return existing.Text;
             }
-            catch (DbUpdateException) when (attempt == 1)
-            {
-                // A parallel request inserted the same place or story first (unique keys).
-                db.ChangeTracker.Clear();
-                if (await FindStoryAsync(db, article.PageId, cancellationToken) is { } existing)
-                {
-                    return existing.Text;
-                }
-                // Only the place collided: try once more, now that it exists.
-            }
+            throw;
         }
     }
 

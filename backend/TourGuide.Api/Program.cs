@@ -1,5 +1,3 @@
-using Anthropic;
-using Microsoft.Extensions.Options;
 using TourGuide.Api.Ai;
 using TourGuide.Api.Cors;
 using TourGuide.Api.Data;
@@ -13,41 +11,12 @@ var builder = WebApplication.CreateBuilder(args);
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 
-// ValidateOnStart: a bad "Wikipedia" config stops the app at startup, not on the first request.
-builder.Services.AddOptions<WikipediaOptions>()
-    .Bind(builder.Configuration.GetSection(WikipediaOptions.SectionName))
-    .ValidateDataAnnotations()
-    .ValidateOnStart();
-
+builder.Services.AddWikipedia(builder.Configuration);
 builder.Services.AddFrontendCors(builder.Configuration);
-
 builder.Services.AddTourGuideDatabase(builder.Configuration);
+builder.Services.AddStoryWriter(builder.Configuration);
 builder.Services.AddScoped<IPlaceStore, PlaceStore>();
-
-builder.Services.AddHttpClient<IWikipediaClient, WikipediaClient>((services, client) =>
-{
-    var options = services.GetRequiredService<IOptions<WikipediaOptions>>().Value;
-    client.BaseAddress = new Uri(options.BaseUrl);
-    client.DefaultRequestHeaders.UserAgent.ParseAdd(options.UserAgent);
-    client.Timeout = TimeSpan.FromSeconds(10);
-});
-
-builder.Services.AddOptions<AiOptions>()
-    .Bind(builder.Configuration.GetSection(AiOptions.SectionName))
-    .ValidateDataAnnotations()
-    .ValidateOnStart();
-
-// One client for the whole app; it is thread-safe and reuses connections.
-builder.Services.AddSingleton(services =>
-{
-    var options = services.GetRequiredService<IOptions<AiOptions>>().Value;
-    var timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
-    // Without a configured key, the SDK reads ANTHROPIC_API_KEY from the environment.
-    return string.IsNullOrWhiteSpace(options.ApiKey)
-        ? new AnthropicClient { Timeout = timeout, MaxRetries = 1 }
-        : new AnthropicClient { ApiKey = options.ApiKey, Timeout = timeout, MaxRetries = 1 };
-});
-builder.Services.AddScoped<IStoryWriter, ClaudeStoryWriter>();
+builder.Services.AddStoryRateLimiter();
 
 var app = builder.Build();
 
@@ -64,6 +33,7 @@ else
 }
 
 app.UseCors();
+app.UseRateLimiter();
 
 app.MapPlacesEndpoints();
 app.MapStoryEndpoints();
