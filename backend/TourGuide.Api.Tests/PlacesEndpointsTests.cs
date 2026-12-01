@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -36,19 +37,33 @@ public class PlacesEndpointsTests(TourGuideApiFactory factory) : IClassFixture<T
     }
 
     [Fact]
-    public async Task Nearby_ReturnsPlaces_WhenSavingFails()
+    public async Task Nearby_ReturnsPlaces_WhenTheDatabaseFails()
     {
         var fake = new FakeWikipediaClient
         {
             Places = [new NearbyPlace(1, "Puerta del Sol", 40.4169, -3.7035, 25.1)],
         };
-        var client = CreateClient(fake, new FailingPlaceStore());
+        var client = CreateClient(fake, new FailingPlaceStore(new DbUpdateException("database is down")));
 
         var response = await client.GetAsync("/api/places/nearby?lat=40.4168&lon=-3.7038");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var places = await response.Content.ReadFromJsonAsync<List<NearbyPlace>>();
         Assert.Equal("Puerta del Sol", Assert.Single(places!).Title);
+    }
+
+    [Fact]
+    public async Task Nearby_DoesNotHideBugs_InTheSaveCode()
+    {
+        var fake = new FakeWikipediaClient
+        {
+            Places = [new NearbyPlace(1, "Puerta del Sol", 40.4169, -3.7035, 25.1)],
+        };
+        var client = CreateClient(fake, new FailingPlaceStore(new InvalidOperationException("bug")));
+
+        var response = await client.GetAsync("/api/places/nearby?lat=40.4168&lon=-3.7038");
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
     }
 
     [Fact]
@@ -153,10 +168,10 @@ public class PlacesEndpointsTests(TourGuideApiFactory factory) : IClassFixture<T
             }))
         .CreateClient();
 
-    private class FailingPlaceStore : IPlaceStore
+    private class FailingPlaceStore(Exception error) : IPlaceStore
     {
         public Task SaveAsync(IReadOnlyList<NearbyPlace> places, CancellationToken cancellationToken = default) =>
-            Task.FromException(new InvalidOperationException("database is down"));
+            Task.FromException(error);
     }
 
     private class FakeWikipediaClient : IWikipediaClient

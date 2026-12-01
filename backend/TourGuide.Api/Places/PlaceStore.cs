@@ -3,7 +3,7 @@ using TourGuide.Api.Data;
 
 namespace TourGuide.Api.Places;
 
-public class PlaceStore(TourGuideDbContext db, TimeProvider timeProvider) : IPlaceStore
+public class PlaceStore(TourGuideDbContext db) : IPlaceStore
 {
     public async Task SaveAsync(IReadOnlyList<NearbyPlace> places, CancellationToken cancellationToken = default)
     {
@@ -16,7 +16,6 @@ public class PlaceStore(TourGuideDbContext db, TimeProvider timeProvider) : IPla
         var known = await db.Places
             .Where(place => ids.Contains(place.PageId))
             .ToDictionaryAsync(place => place.PageId, cancellationToken);
-        var now = timeProvider.GetUtcNow().UtcDateTime;
 
         // DistinctBy: one row per page, even if the list repeats a page.
         foreach (var nearby in places.DistinctBy(place => place.PageId))
@@ -27,15 +26,24 @@ public class PlaceStore(TourGuideDbContext db, TimeProvider timeProvider) : IPla
                 db.Places.Add(place);
             }
 
+            // EF Core only writes the values that changed, so an unchanged place costs no UPDATE.
             place.Title = Truncate(nearby.Title, Place.TitleMaxLength);
             place.Lat = nearby.Lat;
             place.Lon = nearby.Lon;
-            place.UpdatedAt = now;
         }
 
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    private static string Truncate(string value, int maxLength) =>
-        value.Length <= maxLength ? value : value[..maxLength];
+    private static string Truncate(string value, int maxLength)
+    {
+        if (value.Length <= maxLength)
+        {
+            return value;
+        }
+
+        // Don't cut an emoji (a UTF-16 surrogate pair) in half.
+        var length = char.IsHighSurrogate(value[maxLength - 1]) ? maxLength - 1 : maxLength;
+        return value[..length];
+    }
 }

@@ -2,6 +2,7 @@ namespace TourGuide.Api.Data;
 
 // An AI-generated story about a place. There is at most one per place and language,
 // so each story is generated once and then read from the database.
+// No CreatedAt: like Place, a timestamp would show when a user was near the place.
 public class Story
 {
     public const int LanguageMaxLength = 10;
@@ -16,5 +17,4 @@ public class Story
     public required string Text { get; set; }
     // The AI model that wrote the text.
     public required string Model { get; set; }
-    public DateTime CreatedAt { get; set; }
 }

@@ -1,5 +1,7 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using TourGuide.Api.Wikipedia;
 
 namespace TourGuide.Api.Places;
@@ -56,12 +58,14 @@ public static class PlacesEndpoints
         }
 
         // Saving is best effort: the user still gets the places if the database is down,
-        // or if a parallel request inserted the same place first.
+        // or if a parallel request inserted the same place first. Only database errors are caught;
+        // a bug in our code (e.g. a query EF can't translate) must fail loudly, not hide as a warning.
         try
         {
             await placeStore.SaveAsync(places, cancellationToken);
         }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is DbException or DbUpdateException
+                                   && !cancellationToken.IsCancellationRequested)
         {
             // Don't log lat/lon here either.
             logger.LogWarning(ex, "Could not save {Count} nearby places", places.Count);

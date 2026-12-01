@@ -19,7 +19,6 @@ builder.Services.AddOptions<WikipediaOptions>()
 builder.Services.AddFrontendCors(builder.Configuration);
 
 builder.Services.AddTourGuideDatabase(builder.Configuration);
-builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<IPlaceStore, PlaceStore>();
 
 builder.Services.AddHttpClient<IWikipediaClient, WikipediaClient>((services, client) =>

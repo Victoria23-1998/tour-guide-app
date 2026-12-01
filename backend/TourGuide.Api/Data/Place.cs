@@ -1,6 +1,7 @@
 namespace TourGuide.Api.Data;
 
-// A Wikipedia place we have shown to a user. We store places, never the user's position.
+// A Wikipedia place we have shown to a user. We store places, never the user's position,
+// and no timestamps either: the times when nearby places were saved would reveal where the user walked.
 public class Place
 {
     public const int TitleMaxLength = 255;
@@ -10,7 +11,6 @@ public class Place
     public required string Title { get; set; }
     public double Lat { get; set; }
     public double Lon { get; set; }
-    public DateTime UpdatedAt { get; set; }
 
     public List<Story> Stories { get; set; } = [];
 }
