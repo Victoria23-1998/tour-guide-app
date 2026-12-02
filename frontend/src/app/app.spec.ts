@@ -6,6 +6,9 @@ import { LocationStatus, Position, UserLocation } from './location/user-location
 import { TourMap } from './map/tour-map';
 import { NearbyPlace } from './places/nearby-place';
 import { NearbyPlaces, PlacesStatus } from './places/nearby-places';
+import { Narrator } from './speech/narrator';
+import { PlaceStories, StoryStatus } from './stories/place-stories';
+import { PlaceStory } from './stories/place-story';
 
 // jsdom has no WebGL, so the real map is replaced with a stub that has the same inputs and output.
 @Component({ selector: 'app-tour-map', template: '' })
@@ -34,8 +37,45 @@ describe('App', () => {
     places: ReturnType<typeof signal<NearbyPlace[]>>;
     reload: ReturnType<typeof vi.fn>;
   };
+  let stories: ReturnType<typeof fakeStories>;
+  let narrator: ReturnType<typeof fakeNarrator>;
+
+  /** Like PlaceStories, without HTTP: the test calls finish() to deliver a story. */
+  function fakeStories() {
+    const pageId = signal<number | null>(null);
+    const story = signal<PlaceStory | null>(null);
+    const status = signal<StoryStatus>('idle');
+    return {
+      pageId,
+      story,
+      status,
+      load: vi.fn((id: number) => {
+        pageId.set(id);
+        status.set('loading');
+      }),
+      clear: vi.fn(),
+      finish(value: PlaceStory) {
+        story.set(value);
+        status.set('ready');
+      },
+    };
+  }
+
+  /** Like Narrator, without speech (jsdom has none). */
+  function fakeNarrator() {
+    const speaking = signal(false);
+    return {
+      supported: true,
+      speaking,
+      speak: vi.fn(() => speaking.set(true)),
+      stop: vi.fn(() => speaking.set(false)),
+      unlock: vi.fn(),
+    };
+  }
 
   beforeEach(async () => {
+    stories = fakeStories();
+    narrator = fakeNarrator();
     location = {
       status: signal<LocationStatus>('locating'),
       position: signal<Position | null>(null),
@@ -52,6 +92,8 @@ describe('App', () => {
       providers: [
         { provide: UserLocation, useValue: location },
         { provide: NearbyPlaces, useValue: nearby },
+        { provide: PlaceStories, useValue: stories },
+        { provide: Narrator, useValue: narrator },
       ],
     })
       .overrideComponent(App, { remove: { imports: [TourMap] }, add: { imports: [FakeTourMap] } })
@@ -136,9 +178,9 @@ describe('App', () => {
     );
     expect(card?.querySelector('h2')?.textContent).toContain('Puerta del Sol');
     expect(card?.textContent).toContain('330 m away');
-    expect(card?.querySelector('a')?.getAttribute('href')).toBe(
-      'https://en.wikipedia.org/?curid=42',
-    );
+    expect(card?.textContent).toContain('Listen');
+    // Stories cost money, so opening a card doesn't load one.
+    expect(stories.load).not.toHaveBeenCalled();
     expect(map.selectedId()).toBe(42);
 
     card?.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click();
@@ -173,5 +215,125 @@ describe('App', () => {
     const page = fixture.nativeElement as HTMLElement;
     expect(page.querySelector('[aria-label="Selected place"]')).toBeNull();
     expect(map.selectedId()).toBeNull();
+  });
+
+  describe('stories', () => {
+    const story: PlaceStory = {
+      pageId: 42,
+      title: 'Puerta del Sol',
+      text: 'Welcome to the Puerta del Sol, the heart of Madrid.',
+      wikipediaUrl: 'https://en.wikipedia.org/?curid=42',
+    };
+
+    async function openCard() {
+      nearby.places.set([sol]);
+      const fixture = await render('tracking', 'ready');
+      fixture.debugElement.query(By.directive(FakeTourMap)).componentInstance.placeSelect.emit(sol);
+      await fixture.whenStable();
+      const card = () =>
+        (fixture.nativeElement as HTMLElement).querySelector('[aria-label="Selected place"]')!;
+      const button = (label: string) =>
+        [...card().querySelectorAll('button')].find((b) => b.textContent?.includes(label));
+      return { fixture, card, button };
+    }
+
+    it('loads the story on Listen and reads it aloud when it arrives', async () => {
+      const { fixture, card, button } = await openCard();
+
+      button('Listen')!.click();
+      await fixture.whenStable();
+      expect(stories.load).toHaveBeenCalledWith(42);
+      expect(card().textContent).toContain('Getting the story');
+
+      stories.finish(story);
+      await fixture.whenStable();
+      expect(narrator.speak).toHaveBeenCalledWith(story.text);
+      expect(card().querySelector('[data-testid="story-text"]')?.textContent).toContain(
+        'heart of Madrid',
+      );
+      expect(card().querySelector('a')?.getAttribute('href')).toBe(story.wikipediaUrl);
+      expect(button('Stop')).toBeDefined();
+    });
+
+    it('stops reading on Stop and when the card closes', async () => {
+      const { fixture, button, card } = await openCard();
+      button('Listen')!.click();
+      stories.finish(story);
+      await fixture.whenStable();
+
+      button('Stop')!.click();
+      await fixture.whenStable();
+      expect(narrator.stop).toHaveBeenCalled();
+      expect(button('Listen')).toBeDefined();
+
+      button('Listen')!.click();
+      await fixture.whenStable();
+      narrator.stop.mockClear();
+      card().querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+      await fixture.whenStable();
+      expect(narrator.stop).toHaveBeenCalled();
+    });
+
+    it('explains when the story could not be loaded', async () => {
+      const { fixture, card, button } = await openCard();
+      button('Listen')!.click();
+      stories.status.set('error');
+      await fixture.whenStable();
+
+      expect(card().querySelector('[role="alert"]')?.textContent).toContain("couldn't get");
+      expect(button('Listen')).toBeDefined();
+      expect(narrator.speak).not.toHaveBeenCalled();
+    });
+
+    it('opens and reads the nearest place in tour mode, once', async () => {
+      location.position.set({ lat: 40.4169, lon: -3.7035, accuracy: 10 }); // at the place
+      nearby.places.set([sol]);
+      const fixture = await render('tracking', 'ready');
+      const page = fixture.nativeElement as HTMLElement;
+
+      page.querySelector<HTMLButtonElement>('[aria-label="Start the tour"]')!.click();
+      await fixture.whenStable();
+      expect(narrator.unlock).toHaveBeenCalled();
+      expect(page.textContent).toContain('Tour on');
+      expect(page.querySelector('[aria-label="Selected place"] h2')?.textContent).toContain(
+        'Puerta del Sol',
+      );
+      expect(stories.load).toHaveBeenCalledWith(42);
+
+      stories.finish(story);
+      await fixture.whenStable();
+      expect(narrator.speak).toHaveBeenCalledTimes(1);
+
+      // The story ends while the user is still there: it isn't told again.
+      narrator.speaking.set(false);
+      await fixture.whenStable();
+      expect(stories.load).toHaveBeenCalledTimes(1);
+    });
+
+    it('moves on to the next place when a story ends, but goes quiet after Stop', async () => {
+      const metro: NearbyPlace = { ...sol, pageId: 7, title: 'Sol metro', lat: 40.417 }; // 11 m
+      const bear: NearbyPlace = { ...sol, pageId: 8, title: 'The Bear', lon: -3.7036 }; // 8 m
+      location.position.set({ lat: 40.4169, lon: -3.7035, accuracy: 10 });
+      nearby.places.set([sol, metro, bear]);
+      const fixture = await render('tracking', 'ready');
+      const page = fixture.nativeElement as HTMLElement;
+      page.querySelector<HTMLButtonElement>('[aria-label="Start the tour"]')!.click();
+      await fixture.whenStable();
+      stories.finish(story);
+      await fixture.whenStable();
+
+      // The first story ends on its own: the tour opens the next closest place.
+      narrator.speaking.set(false);
+      await fixture.whenStable();
+      expect(stories.load).toHaveBeenLastCalledWith(8);
+
+      // The user presses Stop during that story: the remaining place here is skipped.
+      stories.finish({ ...story, pageId: 8 });
+      await fixture.whenStable();
+      [...page.querySelectorAll('button')].find((b) => b.textContent?.includes('Stop'))!.click();
+      await fixture.whenStable();
+      expect(stories.load).toHaveBeenCalledTimes(2);
+      expect(narrator.speaking()).toBe(false);
+    });
   });
 });

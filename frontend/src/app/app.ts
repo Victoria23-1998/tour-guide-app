@@ -1,9 +1,12 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { distanceMeters } from './location/distance';
 import { LocationStatus, UserLocation } from './location/user-location';
 import { TourMap } from './map/tour-map';
 import { NearbyPlace } from './places/nearby-place';
 import { NearbyPlaces } from './places/nearby-places';
+import { Narrator } from './speech/narrator';
+import { PlaceStories } from './stories/place-stories';
+import { Tour } from './tour/tour';
 
 interface LocationProblem {
   title: string;
@@ -38,6 +41,9 @@ const PROBLEMS: Partial<Record<LocationStatus, LocationProblem>> = {
 export class App {
   protected readonly location = inject(UserLocation);
   protected readonly nearby = inject(NearbyPlaces);
+  protected readonly stories = inject(PlaceStories);
+  protected readonly narrator = inject(Narrator);
+  protected readonly tour = inject(Tour);
   protected readonly problem = computed(() => PROBLEMS[this.location.status()] ?? null);
 
   protected readonly selectedId = signal<number | null>(null);
@@ -52,12 +58,87 @@ export class App {
     return place && position ? formatDistance(distanceMeters(position, place)) : null;
   });
 
+  /** The story of the selected place, once loaded. */
+  protected readonly story = computed(() => {
+    const story = this.stories.story();
+    return story && story.pageId === this.selectedId() ? story : null;
+  });
+  protected readonly storyStatus = computed(() =>
+    this.stories.pageId() === this.selectedId() ? this.stories.status() : 'idle',
+  );
+
+  /** Set by Listen: speak the story as soon as it has loaded. */
+  private readonly playWhenReady = signal(false);
+
   constructor() {
     this.location.start();
+
+    effect(() => {
+      const story = this.story();
+      if (story && this.playWhenReady()) {
+        untracked(() => {
+          this.playWhenReady.set(false);
+          this.narrator.speak(story.text);
+        });
+      }
+    });
+
+    // Tour mode: when nothing is playing or loading, open and play the next place the user is near.
+    effect(() => {
+      const next = this.tour.next();
+      const busy =
+        this.narrator.speaking() || this.playWhenReady() || this.storyStatus() === 'loading';
+      if (next && !busy) {
+        untracked(() => {
+          this.tour.markTold(next.pageId);
+          this.select(next.pageId);
+          this.listen(next);
+        });
+      }
+    });
+
+    // Stop talking when the place's card closes (tapped away, or the place left the list).
+    effect(() => {
+      if (!this.selected()) {
+        untracked(() => this.stopListening());
+      }
+    });
   }
 
-  protected wikipediaUrl(place: NearbyPlace): string {
-    return `https://en.wikipedia.org/?curid=${place.pageId}`;
+  protected select(pageId: number | null): void {
+    if (pageId !== this.selectedId()) {
+      this.stopListening();
+      this.selectedId.set(pageId);
+    }
+  }
+
+  protected listen(place: NearbyPlace): void {
+    this.playWhenReady.set(this.narrator.supported);
+    this.stories.load(place.pageId);
+  }
+
+  protected stopListening(): void {
+    this.playWhenReady.set(false);
+    this.narrator.stop();
+  }
+
+  /** The Stop button. In tour mode it also skips the other places here, so the tour goes quiet. */
+  protected stopByUser(): void {
+    if (this.tour.active()) {
+      this.tour.skipNearby();
+    }
+    this.stopListening();
+  }
+
+  protected toggleTour(): void {
+    if (this.tour.active()) {
+      this.tour.stop();
+      this.stopListening();
+    } else {
+      // This tap is the user gesture that lets the tour speak later on iPhone Safari.
+      this.narrator.unlock();
+      this.tour.start();
+    }
   }
 }
 
