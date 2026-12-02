@@ -75,10 +75,14 @@ export class App {
 
     effect(() => {
       const story = this.story();
-      if (story && this.playWhenReady()) {
+      const failed = this.storyStatus() === 'error';
+      if ((story || failed) && this.playWhenReady()) {
         untracked(() => {
+          // On an error, stop waiting too, or the tour would stay "busy" forever.
           this.playWhenReady.set(false);
-          this.narrator.speak(story.text);
+          if (story) {
+            this.narrator.speak(story.text);
+          }
         });
       }
     });
@@ -90,17 +94,26 @@ export class App {
         this.narrator.speaking() || this.playWhenReady() || this.storyStatus() === 'loading';
       if (next && !busy) {
         untracked(() => {
-          this.tour.markTold(next.pageId);
           this.select(next.pageId);
           this.listen(next);
         });
       }
     });
 
-    // Stop talking when the place's card closes (tapped away, or the place left the list).
+    // Stop talking when the place's card closes (the place left the list).
     effect(() => {
       if (!this.selected()) {
         untracked(() => this.stopListening());
+      }
+    });
+
+    // A location problem replaces the card, so stop the story and the tour: no talking without a Stop button.
+    effect(() => {
+      if (this.problem()) {
+        untracked(() => {
+          this.tour.stop();
+          this.stopListening();
+        });
       }
     });
   }
@@ -112,7 +125,19 @@ export class App {
     }
   }
 
+  /** A tap on the map or the card's Close. In tour mode the user's choice wins, like Stop. */
+  protected selectByUser(pageId: number | null): void {
+    if (this.tour.active() && pageId !== this.selectedId()) {
+      this.tour.skipNearby();
+    }
+    this.select(pageId);
+  }
+
   protected listen(place: NearbyPlace): void {
+    // Inside the Listen tap: iPhone Safari blocks speech that starts later, after the story loads.
+    this.narrator.unlock();
+    // Heard once is enough: the tour won't tell it again.
+    this.tour.markTold(place.pageId);
     this.playWhenReady.set(this.narrator.supported);
     this.stories.load(place.pageId);
   }

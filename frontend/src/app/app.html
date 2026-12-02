@@ -2,7 +2,7 @@
   <app-tour-map
     [places]="nearby.places()"
     [selectedId]="selected()?.pageId ?? null"
-    (placeSelect)="select($event?.pageId ?? null)"
+    (placeSelect)="selectByUser($event?.pageId ?? null)"
   />
 
   <header
@@ -28,21 +28,24 @@
     }
   </header>
 
-  <!-- Tour mode toggle: top-left, opposite the map's re-center button. -->
-  <button
-    type="button"
-    (click)="toggleTour()"
-    [attr.aria-pressed]="tour.active()"
-    [attr.aria-label]="tour.active() ? 'Stop the tour' : 'Start the tour'"
-    class="absolute top-[max(1rem,env(safe-area-inset-top))] left-4 flex size-12 items-center justify-center rounded-full shadow-lg ring-1 ring-black/5 backdrop-blur-md transition active:scale-95"
-    [class]="tour.active() ? 'bg-sky-600 text-white' : 'bg-white/90 text-sky-600 hover:bg-white'"
-  >
-    <svg viewBox="0 0 24 24" class="size-6" fill="currentColor" aria-hidden="true">
-      <path
-        d="M12 3a9 9 0 0 0-9 9v6a3 3 0 0 0 3 3h1a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2H5v-1a7 7 0 0 1 14 0v1h-2a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1a3 3 0 0 0 3-3v-6a9 9 0 0 0-9-9Z"
-      />
-    </svg>
-  </button>
+  <!-- Tour mode toggle: top-left, opposite the map's re-center button. Only with speech: without it the
+       tour would load (and pay for) a story for every place in range, one after another. -->
+  @if (narrator.supported) {
+    <button
+      type="button"
+      (click)="toggleTour()"
+      [attr.aria-pressed]="tour.active()"
+      [attr.aria-label]="tour.active() ? 'Stop the tour' : 'Start the tour'"
+      class="absolute top-[max(1rem,env(safe-area-inset-top))] left-4 flex size-12 items-center justify-center rounded-full shadow-lg ring-1 ring-black/5 backdrop-blur-md transition active:scale-95"
+      [class]="tour.active() ? 'bg-sky-600 text-white' : 'bg-white/90 text-sky-600 hover:bg-white'"
+    >
+      <svg viewBox="0 0 24 24" class="size-6" fill="currentColor" aria-hidden="true">
+        <path
+          d="M12 3a9 9 0 0 0-9 9v6a3 3 0 0 0 3 3h1a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2H5v-1a7 7 0 0 1 14 0v1h-2a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1a3 3 0 0 0 3-3v-6a9 9 0 0 0-9-9Z"
+        />
+      </svg>
+    </button>
+  }
 
   <div
     class="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center px-4 pb-[max(2.5rem,calc(env(safe-area-inset-bottom)+1.5rem))]"
@@ -82,7 +85,7 @@
       >
         <button
           type="button"
-          (click)="select(null)"
+          (click)="selectByUser(null)"
           aria-label="Close"
           class="absolute top-3 right-3 flex size-8 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
         >

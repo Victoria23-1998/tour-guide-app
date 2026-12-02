@@ -40,6 +40,13 @@ export class Narrator {
         this.speaking.set(false);
       }
     };
+    // A failed piece cancels the rest, so the audio and the Stop button stay in step.
+    const fail = () => {
+      if (session === this.session) {
+        engine.cancel();
+        this.speaking.set(false);
+      }
+    };
     this.speaking.set(true);
     chunks.forEach((chunk, index) => {
       const utterance = new Utterance(chunk);
@@ -50,7 +57,7 @@ export class Narrator {
       if (index === chunks.length - 1) {
         utterance.onend = finish;
       }
-      utterance.onerror = finish;
+      utterance.onerror = fail;
       engine.speak(utterance);
     });
   }
@@ -70,18 +77,21 @@ export class Narrator {
    */
   unlock(): void {
     if (this.synthesis && !this.speaking()) {
-      this.synthesis.engine.speak(new this.synthesis.Utterance(''));
+      // A silent space: Safari may not count an empty utterance as speech.
+      const silent = new this.synthesis.Utterance(' ');
+      silent.volume = 0;
+      this.synthesis.engine.speak(silent);
     }
   }
 }
 
 /** Splits text into sentences, joined into pieces of at most MAX_CHUNK_LENGTH characters. */
 export function splitIntoChunks(text: string, maxLength = MAX_CHUNK_LENGTH): string[] {
-  const sentences =
-    text
-      .replace(/\s+/g, ' ')
-      .trim()
-      .match(/[^.!?]+[.!?]+["'”’)]*|[^.!?]+$/g) ?? [];
+  // Split only where punctuation is followed by a space, so "1.5 km" stays one number.
+  const sentences = text
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/(?<=[.!?]["'”’)]*) /);
   const chunks: string[] = [];
   let current = '';
   for (const sentence of sentences.map((s) => s.trim()).filter(Boolean)) {

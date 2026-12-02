@@ -66,6 +66,26 @@ describe('Narrator', () => {
     expect(narrator.speaking()).toBe(true);
   });
 
+  it('cancels the rest of the story when a piece fails', () => {
+    const narrator = TestBed.inject(Narrator);
+    narrator.speak('a'.repeat(150) + '. ' + 'b'.repeat(150) + '.');
+    expect(spoken.length).toBe(2);
+
+    spoken[0].onerror?.();
+
+    expect(synthesis.cancel).toHaveBeenCalled();
+    expect(narrator.speaking()).toBe(false);
+  });
+
+  it('unlocks speech with a silent, non-empty utterance', () => {
+    const narrator = TestBed.inject(Narrator);
+
+    narrator.unlock();
+
+    expect(spoken[0].text).toBe(' ');
+    expect((spoken[0] as FakeUtterance & { volume: number }).volume).toBe(0);
+  });
+
   it('does nothing when the browser has no speech', () => {
     vi.unstubAllGlobals();
     vi.stubGlobal('speechSynthesis', undefined);
@@ -90,6 +110,12 @@ describe('splitIntoChunks', () => {
 
     expect(chunks.every((chunk) => chunk.length <= 50)).toBe(true);
     expect(chunks.join(' ')).toBe('word '.repeat(100).trim() + '.');
+  });
+
+  it('keeps decimal numbers in one piece', () => {
+    expect(
+      splitIntoChunks('The square is 1.5 km from the palace. It opened in 1.766!', 20),
+    ).toEqual(['The square is 1.5 km', 'from the palace.', 'It opened in 1.766!']);
   });
 
   it('returns nothing for empty text', () => {

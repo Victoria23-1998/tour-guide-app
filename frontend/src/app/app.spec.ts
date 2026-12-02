@@ -310,6 +310,85 @@ describe('App', () => {
       expect(stories.load).toHaveBeenCalledTimes(1);
     });
 
+    /** Three places within 60 m of the user, who stands at `sol`. */
+    async function startTourAmongThreePlaces() {
+      const metro: NearbyPlace = { ...sol, pageId: 7, title: 'Sol metro', lat: 40.417 }; // 11 m
+      const bear: NearbyPlace = { ...sol, pageId: 8, title: 'The Bear', lon: -3.7036 }; // 8 m
+      location.position.set({ lat: 40.4169, lon: -3.7035, accuracy: 10 });
+      nearby.places.set([sol, metro, bear]);
+      const fixture = await render('tracking', 'ready');
+      const page = fixture.nativeElement as HTMLElement;
+      page.querySelector<HTMLButtonElement>('[aria-label="Start the tour"]')!.click();
+      await fixture.whenStable();
+      const map = fixture.debugElement.query(By.directive(FakeTourMap))
+        .componentInstance as FakeTourMap;
+      return { fixture, page, map, metro, bear };
+    }
+
+    it('keeps touring after a story fails to load', async () => {
+      const { fixture } = await startTourAmongThreePlaces();
+      expect(stories.load).toHaveBeenLastCalledWith(42);
+
+      stories.status.set('error');
+      await fixture.whenStable();
+
+      expect(stories.load).toHaveBeenLastCalledWith(8);
+    });
+
+    it("doesn't override the user's choice in tour mode", async () => {
+      const { fixture, page, map, metro } = await startTourAmongThreePlaces();
+      stories.finish(story);
+      await fixture.whenStable();
+
+      map.placeSelect.emit(metro);
+      await fixture.whenStable();
+
+      expect(page.querySelector('[aria-label="Selected place"] h2')?.textContent).toContain(
+        'Sol metro',
+      );
+      expect(stories.load).toHaveBeenCalledTimes(1);
+      expect(narrator.speaking()).toBe(false);
+    });
+
+    it("doesn't retell a story the user already listened to", async () => {
+      const { fixture, button } = await openCard();
+      button('Listen')!.click();
+      stories.finish(story);
+      await fixture.whenStable();
+      narrator.speaking.set(false);
+      await fixture.whenStable();
+
+      location.position.set({ lat: 40.4169, lon: -3.7035, accuracy: 10 });
+      (fixture.nativeElement as HTMLElement)
+        .querySelector<HTMLButtonElement>('[aria-label="Start the tour"]')!
+        .click();
+      await fixture.whenStable();
+
+      expect(stories.load).toHaveBeenCalledTimes(1);
+      expect(narrator.speak).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops the story and the tour when a location problem appears', async () => {
+      const { fixture } = await startTourAmongThreePlaces();
+      stories.finish(story);
+      await fixture.whenStable();
+      expect(narrator.speaking()).toBe(true);
+
+      location.status.set('denied');
+      await fixture.whenStable();
+
+      expect(narrator.speaking()).toBe(false);
+      expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Tour on');
+      expect(stories.load).toHaveBeenCalledTimes(1);
+    });
+
+    it('has no tour button without speech', async () => {
+      narrator.supported = false;
+      const page = (await render('tracking', 'ready')).nativeElement as HTMLElement;
+
+      expect(page.querySelector('[aria-label="Start the tour"]')).toBeNull();
+    });
+
     it('moves on to the next place when a story ends, but goes quiet after Stop', async () => {
       const metro: NearbyPlace = { ...sol, pageId: 7, title: 'Sol metro', lat: 40.417 }; // 11 m
       const bear: NearbyPlace = { ...sol, pageId: 8, title: 'The Bear', lon: -3.7036 }; // 8 m
