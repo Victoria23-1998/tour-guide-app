@@ -27,20 +27,16 @@ public class PlacesEndpointsTests(TourGuideApiFactory factory) : IClassFixture<T
         var response = await client.GetAsync("/api/places/nearby?lat=40.4168&lon=-3.7038");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        // Places are saved in the background, so wait for them.
-        List<string> titles = [];
-        for (var i = 0; i < 100 && titles.Count < 2; i++)
-        {
-            await Task.Delay(20);
-            using var db = factory.CreateDbContext();
-            titles = db.Places.Where(p => p.PageId >= 9001 && p.PageId <= 9002)
-                .OrderBy(p => p.PageId).Select(p => p.Title).ToList();
-        }
+        // /nearby waits for its save (up to SaveWait), so the places are in the database now:
+        // tour mode can ask for a story right away.
+        using var db = factory.CreateDbContext();
+        var titles = db.Places.Where(p => p.PageId >= 9001 && p.PageId <= 9002)
+            .OrderBy(p => p.PageId).Select(p => p.Title).ToList();
         Assert.Equal(["Puerta del Sol", "Plaza Mayor"], titles);
     }
 
     [Fact]
-    public async Task Nearby_DoesNotWaitForTheDatabase()
+    public async Task Nearby_WaitsOnlyBriefly_ForAFrozenDatabase()
     {
         var fake = new FakeWikipediaClient
         {
@@ -49,9 +45,11 @@ public class PlacesEndpointsTests(TourGuideApiFactory factory) : IClassFixture<T
         // A frozen database: the save never finishes.
         var client = CreateClient(fake, new FrozenPlaceStore());
 
+        var started = DateTime.UtcNow;
         var response = await client.GetAsync("/api/places/nearby?lat=40.4168&lon=-3.7038")
-            .WaitAsync(TimeSpan.FromSeconds(5));
+            .WaitAsync(TimeSpan.FromSeconds(10));
 
+        Assert.InRange(DateTime.UtcNow - started, PlacesEndpoints.SaveWait, PlacesEndpoints.SaveWait * 3);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var places = await response.Content.ReadFromJsonAsync<List<NearbyPlace>>();
         Assert.Equal("Puerta del Sol", Assert.Single(places!).Title);

@@ -10,6 +10,9 @@ public static class PlacesEndpoints
     public const int MinRadiusMeters = 10;
     public const int MaxRadiusMeters = 10000; // Wikipedia geosearch limit
 
+    // How long /nearby waits for its places to be saved before it answers anyway.
+    public static readonly TimeSpan SaveWait = TimeSpan.FromSeconds(2);
+
     public static IEndpointRouteBuilder MapPlacesEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/places");
@@ -55,8 +58,17 @@ public static class PlacesEndpoints
                 detail: "Could not get nearby places right now. Please try again later.");
         }
 
-        // Saved in the background (best effort): a slow, stopped or frozen database never delays the map.
-        saveQueue.Enqueue(places);
+        // Saved in the background (best effort). We wait briefly for the save, because the story endpoint
+        // only accepts saved places, and tour mode asks for a story as soon as these places arrive.
+        // A frozen database delays the map by at most SaveWait instead of blocking it.
+        try
+        {
+            await saveQueue.Enqueue(places).WaitAsync(SaveWait, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            // The save goes on in the background.
+        }
 
         return Results.Ok(places);
     }

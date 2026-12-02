@@ -50,8 +50,10 @@ public static class StoryEndpoints
     {
         var logger = loggerFactory.CreateLogger(typeof(StoryEndpoints));
         var articleUrl = ArticleUrl(wikipediaOptions.Value.BaseUrl, pageId);
-        // WaitAsync stops waiting even if the database driver never answers (a frozen database).
-        // The abandoned query then fails on its own when the request's DbContext is disposed.
+        // A frozen database accepts connections but never answers. Each database step gets a token that
+        // cancels after the timeout (so the driver can cancel the command), and WaitAsync with the same
+        // timeout, so we stop waiting even if the driver ignores the token.
+        // (Checked with `docker compose pause`: 503 after the timeout, and later requests work normally.)
         var timeout = databaseTimeout.Value.Timeout;
 
         // 1. Cache first: each story is generated once. If the database is down we stop here,
@@ -60,9 +62,11 @@ public static class StoryEndpoints
         Story? saved;
         try
         {
-            (place, saved) = await ReadAsync().WaitAsync(timeout, cancellationToken);
+            using var limit = Limit(timeout, cancellationToken);
+            (place, saved) = await ReadAsync(limit.Token).WaitAsync(timeout, cancellationToken);
         }
-        catch (Exception ex) when (ex is DbException or TimeoutException)
+        catch (Exception ex) when (ex is DbException or TimeoutException
+                                   || ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
             logger.LogError(ex, "Could not read stories from the database");
             return Results.Problem(
@@ -121,10 +125,11 @@ public static class StoryEndpoints
         // 4. Save it. If saving fails, still give the user the story we paid for.
         try
         {
-            var text = await SaveStoryAsync(db, pageId, written, cancellationToken).WaitAsync(timeout, cancellationToken);
+            using var limit = Limit(timeout, cancellationToken);
+            var text = await SaveStoryAsync(db, pageId, written, limit.Token).WaitAsync(timeout, cancellationToken);
             return Results.Ok(new StoryResponse(pageId, place.Title, text, articleUrl));
         }
-        catch (Exception ex) when (ex is DbException or DbUpdateException or TimeoutException
+        catch (Exception ex) when (ex is DbException or DbUpdateException or TimeoutException or OperationCanceledException
                                    && !cancellationToken.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Could not save a story");
@@ -133,11 +138,19 @@ public static class StoryEndpoints
 
         // Only places the app has shown (saved by /nearby) get a story. Otherwise anyone could
         // spend our AI budget by asking for stories of random Wikipedia page ids.
-        async Task<(Place?, Story?)> ReadAsync()
+        async Task<(Place?, Story?)> ReadAsync(CancellationToken token)
         {
-            var known = await db.Places.AsNoTracking().FirstOrDefaultAsync(p => p.PageId == pageId, cancellationToken);
-            return (known, known is null ? null : await FindStoryAsync(db, pageId, cancellationToken));
+            var known = await db.Places.AsNoTracking().FirstOrDefaultAsync(p => p.PageId == pageId, token);
+            return (known, known is null ? null : await FindStoryAsync(db, pageId, token));
         }
+    }
+
+    // A token that cancels after the timeout, or when the caller cancels the request.
+    private static CancellationTokenSource Limit(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(timeout);
+        return limit;
     }
 
     private static Task<Story?> FindStoryAsync(TourGuideDbContext db, int pageId, CancellationToken cancellationToken) =>

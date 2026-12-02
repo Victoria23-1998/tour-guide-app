@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -8,6 +9,7 @@ namespace TourGuide.Api.Tests;
 public class PlaceSaveQueueTests
 {
     private static readonly NearbyPlace Sol = new(1, "Puerta del Sol", 40.4169, -3.7035, 10);
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
 
     [Fact]
     public async Task SavesQueuedPlaces_InTheBackground()
@@ -15,25 +17,24 @@ public class PlaceSaveQueueTests
         var store = new RecordingPlaceStore();
         using var queue = await StartQueueAsync(store);
 
-        queue.Enqueue([Sol]);
+        await queue.Enqueue([Sol]).WaitAsync(Wait);
 
-        await WaitUntilAsync(() => store.Saved.Count == 1);
-        Assert.Equal("Puerta del Sol", Assert.Single(store.Saved[0]).Title);
+        Assert.Equal("Puerta del Sol", Assert.Single(Assert.Single(store.Saved)).Title);
     }
 
     [Theory]
     [InlineData(typeof(DbUpdateException))]
     [InlineData(typeof(InvalidOperationException))]
-    public async Task KeepsSaving_AfterAFailedBatch(Type errorType)
+    public async Task KeepsSaving_AfterAFailedBatch_WhoseTaskStillCompletes(Type errorType)
     {
         var store = new RecordingPlaceStore { FailFirst = (Exception)Activator.CreateInstance(errorType, "boom")! };
         using var queue = await StartQueueAsync(store);
 
-        queue.Enqueue([Sol]);
-        queue.Enqueue([Sol with { PageId = 2 }]);
+        var failed = queue.Enqueue([Sol]);
+        await queue.Enqueue([Sol with { PageId = 2 }]).WaitAsync(Wait);
 
-        await WaitUntilAsync(() => store.Saved.Count == 1);
-        Assert.Equal(2, Assert.Single(store.Saved[0]).PageId);
+        Assert.True(failed.IsCompletedSuccessfully);
+        Assert.Equal(2, Assert.Single(Assert.Single(store.Saved)).PageId);
     }
 
     [Fact]
@@ -42,11 +43,31 @@ public class PlaceSaveQueueTests
         var store = new RecordingPlaceStore();
         using var queue = await StartQueueAsync(store);
 
-        queue.Enqueue([]);
-        queue.Enqueue([Sol]);
+        await queue.Enqueue([]).WaitAsync(Wait);
+        await queue.Enqueue([Sol]).WaitAsync(Wait);
 
-        await WaitUntilAsync(() => store.Saved.Count == 1);
         Assert.Equal(1, store.Calls);
+    }
+
+    [Fact]
+    public async Task DropsTheOldestBatch_WhenTheDatabaseIsStuck()
+    {
+        var store = new RecordingPlaceStore { Gate = new TaskCompletionSource() };
+        using var queue = await StartQueueAsync(store);
+
+        var first = queue.Enqueue([Sol]); // taken by the worker, which then waits at the gate
+        await store.Started.Task.WaitAsync(Wait);
+        var oldestWaiting = queue.Enqueue([Sol with { PageId = 2 }]);
+        for (var i = 0; i < PlaceSaveQueue.Capacity; i++)
+        {
+            _ = queue.Enqueue([Sol with { PageId = 100 + i }]);
+        }
+
+        // The queue was full, so the oldest waiting batch was dropped, and its caller isn't left waiting.
+        await oldestWaiting.WaitAsync(Wait);
+        Assert.False(first.IsCompleted);
+        store.Gate.SetResult();
+        await first.WaitAsync(Wait);
     }
 
     private static async Task<PlaceSaveQueue> StartQueueAsync(IPlaceStore store)
@@ -58,34 +79,32 @@ public class PlaceSaveQueueTests
         return queue;
     }
 
-    private static async Task WaitUntilAsync(Func<bool> condition)
-    {
-        for (var i = 0; i < 100 && !condition(); i++)
-        {
-            await Task.Delay(20);
-        }
-        Assert.True(condition(), "The background save didn't happen in time.");
-    }
-
+    // Thread-safe: the queue calls it from its background loop while the test reads it.
     private class RecordingPlaceStore : IPlaceStore
     {
-        public Exception? FailFirst { get; set; }
-        public List<IReadOnlyList<NearbyPlace>> Saved { get; } = [];
-        public int Calls { get; private set; }
+        private int calls;
 
-        public Task SaveAsync(IReadOnlyList<NearbyPlace> places, CancellationToken cancellationToken = default)
+        public Exception? FailFirst { get; set; }
+        public TaskCompletionSource? Gate { get; init; }
+        public TaskCompletionSource Started { get; } = new();
+        public ConcurrentQueue<IReadOnlyList<NearbyPlace>> Saved { get; } = new();
+        public int Calls => Volatile.Read(ref calls);
+
+        public async Task SaveAsync(IReadOnlyList<NearbyPlace> places, CancellationToken cancellationToken = default)
         {
-            Calls++;
-            if (FailFirst is { } error)
+            Interlocked.Increment(ref calls);
+            Started.TrySetResult();
+            if (Gate is not null)
             {
-                FailFirst = null;
-                return Task.FromException(error);
+                await Gate.Task;
             }
-            lock (Saved)
+            if (Interlocked.Exchange(ref failFirstTaken, 1) == 0 && FailFirst is { } error)
             {
-                Saved.Add(places);
+                throw error;
             }
-            return Task.CompletedTask;
+            Saved.Enqueue(places);
         }
+
+        private int failFirstTaken;
     }
 }

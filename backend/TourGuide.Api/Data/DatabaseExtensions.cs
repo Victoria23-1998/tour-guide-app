@@ -22,9 +22,16 @@ public static class DatabaseExtensions
         services.AddDbContext<TourGuideDbContext>((provider, options) =>
             options.UseMySQL(
                 provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.TourGuide,
-                // The driver gives up on a command after this long too.
-                mysql => mysql.CommandTimeout(
-                    provider.GetRequiredService<IOptions<DatabaseTimeoutOptions>>().Value.TimeoutSeconds)));
+                mysql =>
+                {
+                    // At run time the driver gives up on a command after this long too. Not for
+                    // `dotnet ef` (migrations): an index on a big table can take much longer.
+                    if (!EF.IsDesignTime)
+                    {
+                        mysql.CommandTimeout(
+                            provider.GetRequiredService<IOptions<DatabaseTimeoutOptions>>().Value.TimeoutSeconds);
+                    }
+                }));
 
         return services;
     }
