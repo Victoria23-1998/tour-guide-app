@@ -14,8 +14,8 @@ public static class DatabaseExtensions
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
-        services.AddOptions<DatabaseTimeoutOptions>()
-            .Bind(configuration.GetSection(DatabaseTimeoutOptions.SectionName))
+        services.AddOptions<DatabaseSettings>()
+            .Bind(configuration.GetSection(DatabaseSettings.SectionName))
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
@@ -29,10 +29,25 @@ public static class DatabaseExtensions
                     if (!EF.IsDesignTime)
                     {
                         mysql.CommandTimeout(
-                            provider.GetRequiredService<IOptions<DatabaseTimeoutOptions>>().Value.TimeoutSeconds);
+                            provider.GetRequiredService<IOptions<DatabaseSettings>>().Value.TimeoutSeconds);
                     }
                 }));
 
         return services;
+    }
+
+    // Applies pending EF migrations when Database:MigrateOnStartup is true (see DatabaseSettings).
+    public static void MigrateDatabaseIfConfigured(this WebApplication app)
+    {
+        if (!app.Services.GetRequiredService<IOptions<DatabaseSettings>>().Value.MigrateOnStartup)
+        {
+            return;
+        }
+
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TourGuideDbContext>();
+        // Not the short request timeout: a migration on a big table can take much longer.
+        db.Database.SetCommandTimeout(TimeSpan.FromMinutes(5));
+        db.Database.Migrate();
     }
 }

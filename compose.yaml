@@ -1,4 +1,6 @@
-# Local MySQL for development: `docker compose up -d` (start), `docker compose stop` (stop).
+# The backend for development: MySQL and the API.
+#   docker compose up -d --build   start (and rebuild the API after code changes)
+#   docker compose stop            stop
 # Passwords come from .env (copy .env.example and change them). .env is not committed.
 services:
   mysql:
@@ -14,10 +16,35 @@ services:
     volumes:
       - mysql-data:/var/lib/mysql
     healthcheck:
-      test: ['CMD', 'mysqladmin', 'ping', '-h', 'localhost']
+      # 127.0.0.1, not localhost: localhost uses the socket, which answers while a brand-new volume is
+      # still being set up by a temporary server without networking. The API connects over TCP.
+      test: ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1', '--silent']
       interval: 5s
       timeout: 5s
       retries: 20
+
+  # The API runs in a container because Windows Smart App Control blocks the unsigned files that
+  # `dotnet run` builds. The Angular dev server (npm start, on the host) proxies /api here.
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      # 127.0.0.1 only: the phone reaches the API through the Angular dev server, not directly.
+      - '127.0.0.1:5063:8080'
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__TourGuide: server=mysql;port=3306;database=tourguide;user=tourguide;password=${MYSQL_PASSWORD};Connect Timeout=5
+      # `dotnet ef database update` can't run on the host either, so the API applies migrations at start.
+      Database__MigrateOnStartup: 'true'
+    volumes:
+      # The user-secrets folder (read-only), so `dotnet user-secrets set "Anthropic:ApiKey" ...` works
+      # and the key never goes into the image. On macOS/Linux use ~/.microsoft/usersecrets instead.
+      - ${APPDATA:?APPDATA is the Windows app data folder}/Microsoft/UserSecrets:/home/app/.microsoft/usersecrets:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   mysql-data:
