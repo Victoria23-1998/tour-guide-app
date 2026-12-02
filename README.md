@@ -68,37 +68,28 @@ tour-guide-app/
 ├── backend/
 │   └── TourGuide.Api/    .NET Web API
 ├── frontend/             Angular app
-├── compose.yaml          Local MySQL (Docker)
+├── compose.yaml          The backend in Docker: MySQL + the API
 └── README.md
 ```
 
 ## Getting started
 
-Requirements: .NET SDK 10, Node.js (LTS), Docker Desktop.
+Requirements: Docker Desktop, Node.js (LTS), and the .NET SDK 10 (only for `dotnet user-secrets`).
 
-**1. Database (once).** Copy `.env.example` to `.env` and choose your own passwords. Then start MySQL and save the connection string as a user secret, so the password never goes into git:
+**1. Passwords (once).** Copy `.env.example` to `.env` and choose your own passwords. `.env` is not committed.
 
-```powershell
-docker compose up -d
-dotnet tool restore
-cd backend/TourGuide.Api
-dotnet user-secrets set "ConnectionStrings:TourGuide" "server=localhost;port=3306;database=tourguide;user=tourguide;password=<MYSQL_PASSWORD from .env>;Connect Timeout=5"
-dotnet ef database update
-```
-
-**2. AI key (once).** Stories are written by Claude. Create an API key at https://console.anthropic.com and save it as a user secret (it stays on the server and never reaches the app):
+**2. AI key (once).** Stories are written by Claude. Create an API key at https://console.anthropic.com and save it as a user secret. Run this in your own terminal, so the key stays on your PC and never reaches the app or git:
 
 ```powershell
 cd backend/TourGuide.Api
 dotnet user-secrets set "Anthropic:ApiKey" "sk-ant-..."
 ```
 
-**3. Run the app** (two terminals):
+**3. Run the app:**
 
 ```powershell
-# Backend: http://localhost:5063
-cd backend/TourGuide.Api
-dotnet run
+# Backend (MySQL + API on http://localhost:5063). It creates the database tables on first start.
+docker compose up -d --build
 
 # Frontend: http://localhost:4200 (forwards /api to the backend)
 cd frontend
@@ -106,7 +97,9 @@ npm install
 npm start
 ```
 
-Then open http://localhost:4200. Stop the database with `docker compose stop`.
+Then open http://localhost:4200. Stop the backend with `docker compose stop`.
+
+The API runs in Docker because Windows Smart App Control blocks the unsigned files that `dotnet run` builds.
 
 ## Development workflow
 

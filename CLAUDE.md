@@ -14,7 +14,7 @@ An audio tour guide PWA: the phone sends GPS coordinates, the backend finds near
   - CORS allows only the origins in `Cors:AllowedOrigins` (default `http://localhost:4200`), GET only. The setup is in [Cors/CorsExtensions.cs](backend/TourGuide.Api/Cors/CorsExtensions.cs). Origins must be `scheme://host[:port]` with no trailing slash, or the app does not start.
   - `UseHttpsRedirection()` runs only outside Development. In Development, a redirect to `https://localhost:7072` would reach the browser through the Angular dev proxy and break it.
   - **MySQL 8.4** runs locally in Docker ([compose.yaml](compose.yaml), passwords in a git-ignored `.env`). EF Core uses Oracle's `MySql.EntityFrameworkCore` provider (`UseMySQL`), because Pomelo has no EF Core 10 version. [TourGuideDbContext](backend/TourGuide.Api/Data/TourGuideDbContext.cs) has `Places` (PK = Wikipedia `PageId`) and `Stories` (unique on `PageId` + `Language`). Migrations are in `Data/Migrations/`.
-  - The connection string is `ConnectionStrings:TourGuide`, from **user-secrets** in development and never from `appsettings.json`. It is validated on start (`DatabaseOptions`).
+  - The connection string is `ConnectionStrings:TourGuide`. In development, compose.yaml builds it from `.env` (`ConnectionStrings__TourGuide`, host `mysql`). It is never in `appsettings.json`, and it is validated on start (`DatabaseOptions`).
   - `/api/places/nearby` waits for its save **at most 2 s** (`PlacesEndpoints.SaveWait`): normally the save takes milliseconds, so the places are saved before tour mode asks for their story, and a frozen database delays the map by 2 s instead of blocking it. It puts the places on [PlaceSaveQueue](backend/TourGuide.Api/Places/PlaceSaveQueue.cs), a bounded `Channel` (drops the oldest batch when full) that a `BackgroundService` saves through `IPlaceStore`, one scope per batch. Database errors are logged as warnings and other errors as errors, and the loop keeps running.
   - **A frozen database** (Docker Desktop crashed, `docker compose pause`) accepts connections but never answers. Every request-path database step must therefore be bounded: the story endpoint uses `.WaitAsync(DatabaseTimeoutOptions.Timeout)` (section `Database`, 5 s), and EF's `CommandTimeout` is set to the same value. Test it with `docker compose pause` / `unpause`.
   - **Privacy:** we store places, never the user's position, and the `Places` and `Stories` tables have **no timestamps**. The times when nearby places were saved or stories were created would reveal where a user walked. Don't add timestamp columns without a privacy review.
@@ -40,43 +40,33 @@ An audio tour guide PWA: the phone sends GPS coordinates, the backend finds near
 
 ## Commands
 
-Backend (from `backend/TourGuide.Api`):
+**Windows Smart App Control** is on on the dev machine. It blocks newly built unsigned files ("Una directiva de Control de aplicaciones bloqueó este archivo"), including `TourGuide.Api.dll` and the test DLL. So **all backend commands run in Docker**: `dotnet run`, `dotnet test` and `dotnet ef` don't work on the host. (`dotnet user-secrets` still works, because it doesn't load our DLL.)
+
+Backend (from the repo root): MySQL and the API ([backend/Dockerfile](backend/Dockerfile)) run in [compose.yaml](compose.yaml). The API listens on `127.0.0.1:5063`, applies EF migrations at start (`Database__MigrateOnStartup`), and reads user-secrets (e.g. `Anthropic:ApiKey`) from the user-secrets folder, mounted read-only.
 
 ```powershell
-dotnet run                    # http://localhost:5063
-dotnet run --launch-profile https   # https://localhost:7072 + http://localhost:5063
+docker compose up -d --build   # start MySQL + API (rebuild the API after code changes); needs .env (copy .env.example)
+docker compose logs -f api     # API logs
+docker compose stop            # stop
+docker compose pause / unpause # simulate a frozen database
 ```
 
-Backend build and tests (from `backend`):
-
-```powershell
-dotnet build TourGuide.slnx
-dotnet test TourGuide.slnx
-dotnet test TourGuide.slnx --filter "FullyQualifiedName~PlacesEndpointsTests"   # one test class
-```
-
-If a running `dotnet run` locks `bin/`, build somewhere else with `--artifacts-path <temp dir>`.
-
-**Windows Smart App Control** is on on the dev machine. It blocks newly built unsigned binaries ("Una directiva de Control de aplicaciones bloqueó este archivo"), often the test DLL. The API project sets `UseAppHost=false`, so `dotnet run` goes through the signed `dotnet.exe`. If tests are blocked, run them in a Linux container from the repo root:
+Backend tests in a Linux container (from the repo root):
 
 ```powershell
 docker run --rm -v "${PWD}/backend:/src" -v tourguide-nuget:/root/.nuget/packages -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet test TourGuide.slnx --artifacts-path /tmp/artifacts
+# one class: add --filter "FullyQualifiedName~PlacesEndpointsTests"
 ```
 
-Database (MySQL in Docker from the repo root, EF Core from `backend`). `dotnet-ef` is a local tool, so run `dotnet tool restore` once:
+New EF migration (runs `dotnet ef` in a container and copies `Data/Migrations` back): `./backend/ef.ps1 migrations add <Name> --output-dir Data/Migrations`.
 
-```powershell
-docker compose up -d          # start MySQL (needs .env, copy .env.example)
-docker compose stop           # stop it
-dotnet ef migrations add <Name> --project TourGuide.Api --output-dir Data/Migrations
-dotnet ef database update --project TourGuide.Api
-```
+Gotcha: Docker Compose (bake) refuses to build if the shell's working directory has a lowercase drive letter (`c:\Users\...`), asking for `--allow=fs.read=backend\Dockerfile`. Run it from `C:\...` (uppercase). Don't disable the entitlement check.
 
 Frontend (from `frontend`):
 
 ```powershell
 npm install
-npm start          # ng serve → http://localhost:4200 (proxies /api to the backend; run `dotnet run` too)
+npm start          # ng serve → http://localhost:4200 (proxies /api to the backend; start it with docker compose)
 npm run start:phone   # HTTPS on the LAN → https://<PC-IP>:4200 (phones allow geolocation only on HTTPS)
 npm run build      # production build (budgets: 500kB warn / 1MB error initial; 4kB/8kB per component style)
 npm test           # ng test → Vitest with jsdom

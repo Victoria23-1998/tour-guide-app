@@ -44,7 +44,7 @@ public static class StoryEndpoints
         IWikipediaClient wikipedia,
         IStoryWriter storyWriter,
         IOptions<WikipediaOptions> wikipediaOptions,
-        IOptions<DatabaseTimeoutOptions> databaseTimeout,
+        IOptions<DatabaseSettings> databaseSettings,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -54,7 +54,7 @@ public static class StoryEndpoints
         // cancels after the timeout (so the driver can cancel the command), and WaitAsync with the same
         // timeout, so we stop waiting even if the driver ignores the token.
         // (Checked with `docker compose pause`: 503 after the timeout, and later requests work normally.)
-        var timeout = databaseTimeout.Value.Timeout;
+        var timeout = databaseSettings.Value.Timeout;
 
         // 1. Cache first: each story is generated once. If the database is down we stop here,
         // because a story we can't save would be paid for again on every request.
