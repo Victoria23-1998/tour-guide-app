@@ -24,6 +24,9 @@ dotnet ef $ef --project TourGuide.Api
 cp -r TourGuide.Api/Data/Migrations/. /repo/backend/TourGuide.Api/Data/Migrations/
 "@
 
+# git may check this file out with Windows line endings; sh would read "set -e\r".
+$script = $script -replace "`r", ''
+
 # The connection string is only needed to build the DbContext; `migrations add` doesn't connect.
 docker run --rm -v "${repo}:/repo" -v tourguide-nuget:/root/.nuget/packages `
     -e ConnectionStrings__TourGuide=server=unused `
