@@ -44,11 +44,15 @@ public static class StoryEndpoints
         IWikipediaClient wikipedia,
         IStoryWriter storyWriter,
         IOptions<WikipediaOptions> wikipediaOptions,
+        IOptions<DatabaseTimeoutOptions> databaseTimeout,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
         var logger = loggerFactory.CreateLogger(typeof(StoryEndpoints));
         var articleUrl = ArticleUrl(wikipediaOptions.Value.BaseUrl, pageId);
+        // WaitAsync stops waiting even if the database driver never answers (a frozen database).
+        // The abandoned query then fails on its own when the request's DbContext is disposed.
+        var timeout = databaseTimeout.Value.Timeout;
 
         // 1. Cache first: each story is generated once. If the database is down we stop here,
         // because a story we can't save would be paid for again on every request.
@@ -56,12 +60,9 @@ public static class StoryEndpoints
         Story? saved;
         try
         {
-            // Only places the app has shown (saved by /nearby) get a story. Otherwise anyone could
-            // spend our AI budget by asking for stories of random Wikipedia page ids.
-            place = await db.Places.AsNoTracking().FirstOrDefaultAsync(p => p.PageId == pageId, cancellationToken);
-            saved = place is null ? null : await FindStoryAsync(db, pageId, cancellationToken);
+            (place, saved) = await ReadAsync().WaitAsync(timeout, cancellationToken);
         }
-        catch (DbException ex)
+        catch (Exception ex) when (ex is DbException or TimeoutException)
         {
             logger.LogError(ex, "Could not read stories from the database");
             return Results.Problem(
@@ -120,13 +121,22 @@ public static class StoryEndpoints
         // 4. Save it. If saving fails, still give the user the story we paid for.
         try
         {
-            var text = await SaveStoryAsync(db, pageId, written, cancellationToken);
+            var text = await SaveStoryAsync(db, pageId, written, cancellationToken).WaitAsync(timeout, cancellationToken);
             return Results.Ok(new StoryResponse(pageId, place.Title, text, articleUrl));
         }
-        catch (Exception ex) when (ex is DbException or DbUpdateException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is DbException or DbUpdateException or TimeoutException
+                                   && !cancellationToken.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Could not save a story");
             return Results.Ok(new StoryResponse(pageId, place.Title, written.Text, articleUrl));
+        }
+
+        // Only places the app has shown (saved by /nearby) get a story. Otherwise anyone could
+        // spend our AI budget by asking for stories of random Wikipedia page ids.
+        async Task<(Place?, Story?)> ReadAsync()
+        {
+            var known = await db.Places.AsNoTracking().FirstOrDefaultAsync(p => p.PageId == pageId, cancellationToken);
+            return (known, known is null ? null : await FindStoryAsync(db, pageId, cancellationToken));
         }
     }
 

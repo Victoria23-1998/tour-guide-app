@@ -14,8 +14,17 @@ public static class DatabaseExtensions
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<DatabaseTimeoutOptions>()
+            .Bind(configuration.GetSection(DatabaseTimeoutOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         services.AddDbContext<TourGuideDbContext>((provider, options) =>
-            options.UseMySQL(provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.TourGuide));
+            options.UseMySQL(
+                provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.TourGuide,
+                // The driver gives up on a command after this long too.
+                mysql => mysql.CommandTimeout(
+                    provider.GetRequiredService<IOptions<DatabaseTimeoutOptions>>().Value.TimeoutSeconds)));
 
         return services;
     }
