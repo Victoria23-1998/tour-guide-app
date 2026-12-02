@@ -1,0 +1,128 @@
+import { DestroyRef, Injectable, inject, signal } from '@angular/core';
+
+/** Longest piece spoken at once: Chrome stops long utterances after about 15 seconds. */
+const MAX_CHUNK_LENGTH = 200;
+
+/** Reads text aloud with the browser's text-to-speech (Web Speech API). */
+@Injectable({ providedIn: 'root' })
+export class Narrator {
+  /** Kept from the start, so stop() on destroy still works if the global goes away (as in tests). */
+  private readonly synthesis =
+    typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined'
+      ? { engine: speechSynthesis, Utterance: SpeechSynthesisUtterance }
+      : null;
+
+  readonly supported = this.synthesis !== null;
+  readonly speaking = signal(false);
+
+  /** Increases on every speak/stop, so callbacks from an older story don't change `speaking`. */
+  private session = 0;
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => this.stop());
+  }
+
+  speak(text: string): void {
+    if (!this.synthesis) {
+      return;
+    }
+    this.stop();
+    const session = ++this.session;
+    const chunks = splitIntoChunks(text);
+    if (chunks.length === 0) {
+      return;
+    }
+
+    const { engine, Utterance } = this.synthesis;
+    const voice = pickVoice(engine.getVoices());
+    const finish = () => {
+      if (session === this.session) {
+        this.speaking.set(false);
+      }
+    };
+    this.speaking.set(true);
+    chunks.forEach((chunk, index) => {
+      const utterance = new Utterance(chunk);
+      utterance.lang = voice?.lang ?? 'en-US';
+      if (voice) {
+        utterance.voice = voice;
+      }
+      if (index === chunks.length - 1) {
+        utterance.onend = finish;
+      }
+      utterance.onerror = finish;
+      engine.speak(utterance);
+    });
+  }
+
+  stop(): void {
+    if (!this.synthesis) {
+      return;
+    }
+    this.session++;
+    this.synthesis.engine.cancel();
+    this.speaking.set(false);
+  }
+
+  /**
+   * Call from a tap. iPhone Safari only lets a page speak later (e.g. when tour mode opens a place)
+   * if speech was started once inside a user gesture.
+   */
+  unlock(): void {
+    if (this.synthesis && !this.speaking()) {
+      this.synthesis.engine.speak(new this.synthesis.Utterance(''));
+    }
+  }
+}
+
+/** Splits text into sentences, joined into pieces of at most MAX_CHUNK_LENGTH characters. */
+export function splitIntoChunks(text: string, maxLength = MAX_CHUNK_LENGTH): string[] {
+  const sentences =
+    text
+      .replace(/\s+/g, ' ')
+      .trim()
+      .match(/[^.!?]+[.!?]+["'”’)]*|[^.!?]+$/g) ?? [];
+  const chunks: string[] = [];
+  let current = '';
+  for (const sentence of sentences.map((s) => s.trim()).filter(Boolean)) {
+    for (const piece of splitLong(sentence, maxLength)) {
+      if (current && current.length + 1 + piece.length > maxLength) {
+        chunks.push(current);
+        current = piece;
+      } else {
+        current = current ? `${current} ${piece}` : piece;
+      }
+    }
+  }
+  if (current) {
+    chunks.push(current);
+  }
+  return chunks;
+}
+
+/** A sentence longer than maxLength is cut at the last space before the limit. */
+function splitLong(sentence: string, maxLength: number): string[] {
+  const pieces: string[] = [];
+  let rest = sentence;
+  while (rest.length > maxLength) {
+    const cut = rest.lastIndexOf(' ', maxLength);
+    const at = cut > 0 ? cut : maxLength;
+    pieces.push(rest.slice(0, at).trim());
+    rest = rest.slice(at).trim();
+  }
+  if (rest) {
+    pieces.push(rest);
+  }
+  return pieces;
+}
+
+/** Prefers a natural-sounding English voice when the browser offers several. */
+export function pickVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
+  const english = voices.filter((voice) => voice.lang.toLowerCase().startsWith('en'));
+  return (
+    english.find((voice) => /natural|neural|premium|enhanced/i.test(voice.name)) ??
+    english.find((voice) => voice.default) ??
+    english[0] ??
+    null
+  );
+}
