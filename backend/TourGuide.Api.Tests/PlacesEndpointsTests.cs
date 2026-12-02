@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Http;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TourGuide.Api.Places;
 using TourGuide.Api.Wikipedia;
@@ -28,40 +27,34 @@ public class PlacesEndpointsTests(TourGuideApiFactory factory) : IClassFixture<T
         var response = await client.GetAsync("/api/places/nearby?lat=40.4168&lon=-3.7038");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        using var db = factory.CreateDbContext();
-        var titles = db.Places.Where(p => p.PageId >= 9001 && p.PageId <= 9002)
-            .OrderBy(p => p.PageId).Select(p => p.Title).ToList();
+        // Places are saved in the background, so wait for them.
+        List<string> titles = [];
+        for (var i = 0; i < 100 && titles.Count < 2; i++)
+        {
+            await Task.Delay(20);
+            using var db = factory.CreateDbContext();
+            titles = db.Places.Where(p => p.PageId >= 9001 && p.PageId <= 9002)
+                .OrderBy(p => p.PageId).Select(p => p.Title).ToList();
+        }
         Assert.Equal(["Puerta del Sol", "Plaza Mayor"], titles);
     }
 
     [Fact]
-    public async Task Nearby_ReturnsPlaces_WhenTheDatabaseFails()
+    public async Task Nearby_DoesNotWaitForTheDatabase()
     {
         var fake = new FakeWikipediaClient
         {
             Places = [new NearbyPlace(1, "Puerta del Sol", 40.4169, -3.7035, 25.1)],
         };
-        var client = CreateClient(fake, new FailingPlaceStore(new DbUpdateException("database is down")));
+        // A frozen database: the save never finishes.
+        var client = CreateClient(fake, new FrozenPlaceStore());
 
-        var response = await client.GetAsync("/api/places/nearby?lat=40.4168&lon=-3.7038");
+        var response = await client.GetAsync("/api/places/nearby?lat=40.4168&lon=-3.7038")
+            .WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var places = await response.Content.ReadFromJsonAsync<List<NearbyPlace>>();
         Assert.Equal("Puerta del Sol", Assert.Single(places!).Title);
-    }
-
-    [Fact]
-    public async Task Nearby_DoesNotHideBugs_InTheSaveCode()
-    {
-        var fake = new FakeWikipediaClient
-        {
-            Places = [new NearbyPlace(1, "Puerta del Sol", 40.4169, -3.7035, 25.1)],
-        };
-        var client = CreateClient(fake, new FailingPlaceStore(new InvalidOperationException("bug")));
-
-        var response = await client.GetAsync("/api/places/nearby?lat=40.4168&lon=-3.7038");
-
-        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
     }
 
     [Fact]
@@ -142,9 +135,9 @@ public class PlacesEndpointsTests(TourGuideApiFactory factory) : IClassFixture<T
             }))
         .CreateClient();
 
-    private class FailingPlaceStore(Exception error) : IPlaceStore
+    private class FrozenPlaceStore : IPlaceStore
     {
         public Task SaveAsync(IReadOnlyList<NearbyPlace> places, CancellationToken cancellationToken = default) =>
-            Task.FromException(error);
+            Task.Delay(Timeout.Infinite, cancellationToken);
     }
 }

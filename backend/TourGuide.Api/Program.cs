@@ -15,7 +15,7 @@ builder.Services.AddWikipedia(builder.Configuration);
 builder.Services.AddFrontendCors(builder.Configuration);
 builder.Services.AddTourGuideDatabase(builder.Configuration);
 builder.Services.AddStoryWriter(builder.Configuration);
-builder.Services.AddScoped<IPlaceStore, PlaceStore>();
+builder.Services.AddPlaces();
 builder.Services.AddStoryRateLimiter();
 
 var app = builder.Build();

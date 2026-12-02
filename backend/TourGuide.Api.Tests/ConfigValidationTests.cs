@@ -37,6 +37,7 @@ public class ConfigValidationTests
     [InlineData("ConnectionStrings:TourGuide", "")]
     [InlineData("Anthropic:Model", "")]
     [InlineData("Anthropic:TimeoutSeconds", "0")]
+    [InlineData("Database:TimeoutSeconds", "0")]
     public void InvalidSetting_StopsTheApp(string key, string value)
     {
         Assert.Throws<OptionsValidationException>(() => Validate(new() { [key] = value }));
