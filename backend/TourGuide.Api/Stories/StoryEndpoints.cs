@@ -53,7 +53,7 @@ public static class StoryEndpoints
         // A frozen database accepts connections but never answers. Each database step gets a token that
         // cancels after the timeout (so the driver can cancel the command), and WaitAsync with the same
         // timeout, so we stop waiting even if the driver ignores the token.
-        // (Checked with `docker compose pause`: 503 after the timeout, and later requests work normally.)
+        // (Checked with `docker compose pause mysql`: 503 after the timeout, and later requests work normally.)
         var timeout = databaseSettings.Value.Timeout;
 
         // 1. Cache first: each story is generated once. If the database is down we stop here,

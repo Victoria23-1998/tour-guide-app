@@ -39,8 +39,9 @@ services:
       Database__MigrateOnStartup: 'true'
     volumes:
       # The user-secrets folder (read-only), so `dotnet user-secrets set "Anthropic:ApiKey" ...` works
-      # and the key never goes into the image. On macOS/Linux use ~/.microsoft/usersecrets instead.
-      - ${APPDATA:?APPDATA is the Windows app data folder}/Microsoft/UserSecrets:/home/app/.microsoft/usersecrets:ro
+      # and the key never goes into the image. Windows: %APPDATA%\Microsoft\UserSecrets.
+      # macOS/Linux: set USER_SECRETS_DIR=~/.microsoft/usersecrets (full path) in .env.
+      - ${USER_SECRETS_DIR:-${APPDATA}/Microsoft/UserSecrets}:/home/app/.microsoft/usersecrets:ro
     depends_on:
       mysql:
         condition: service_healthy

@@ -12,8 +12,7 @@ RUN dotnet publish TourGuide.Api/TourGuide.Api.csproj -c Release -o /app --no-re
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /app .
-# The image's default non-root user.
+# The image's default non-root user. The base image already listens on 8080 (ASPNETCORE_HTTP_PORTS).
 USER $APP_UID
-ENV ASPNETCORE_URLS=http://+:8080
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "TourGuide.Api.dll"]
