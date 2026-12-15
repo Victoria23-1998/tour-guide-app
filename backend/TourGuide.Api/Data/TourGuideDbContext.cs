@@ -6,6 +6,7 @@ public class TourGuideDbContext(DbContextOptions<TourGuideDbContext> options) : 
 {
     public DbSet<Place> Places => Set<Place>();
     public DbSet<Story> Stories => Set<Story>();
+    public DbSet<StoryAudio> StoryAudios => Set<StoryAudio>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -27,6 +28,18 @@ public class TourGuideDbContext(DbContextOptions<TourGuideDbContext> options) : 
                 .OnDelete(DeleteBehavior.Cascade);
             // One story per place and language: the database refuses a duplicate.
             story.HasIndex(s => new { s.PageId, s.Language }).IsUnique();
+        });
+
+        modelBuilder.Entity<StoryAudio>(audio =>
+        {
+            audio.Property(a => a.Voice).HasMaxLength(StoryAudio.VoiceMaxLength);
+            audio.Property(a => a.Model).HasMaxLength(StoryAudio.ModelMaxLength);
+            audio.HasOne(a => a.Story)
+                .WithMany()
+                .HasForeignKey(a => a.StoryId)
+                .OnDelete(DeleteBehavior.Cascade);
+            // One recording per story and voice: a parallel request's duplicate is refused.
+            audio.HasIndex(a => new { a.StoryId, a.Voice }).IsUnique();
         });
     }
 }

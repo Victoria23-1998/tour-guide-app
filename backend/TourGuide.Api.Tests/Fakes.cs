@@ -51,3 +51,20 @@ public class FakeStoryWriter : IStoryWriter
             : Task.FromException<WrittenStory>(Error);
     }
 }
+
+// Stands in for the AI voice, so tests never call Gemini text-to-speech.
+public class FakeSpeechWriter : ISpeechWriter
+{
+    public Exception? Error { get; init; }
+    public int Calls { get; private set; }
+    public string Voice { get; init; } = "TestVoice";
+    public bool IsConfigured { get; init; } = true;
+
+    public Task<SpokenStory> SpeakAsync(string text, CancellationToken cancellationToken = default)
+    {
+        Calls++;
+        return Error is null
+            ? Task.FromResult(new SpokenStory(System.Text.Encoding.UTF8.GetBytes($"RIFF {Voice}: {text}"), "fake-tts"))
+            : Task.FromException<SpokenStory>(Error);
+    }
+}

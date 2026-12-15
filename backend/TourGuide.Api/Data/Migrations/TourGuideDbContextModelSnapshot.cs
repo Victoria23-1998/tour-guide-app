@@ -75,6 +75,37 @@ namespace TourGuide.Api.Data.Migrations
                     b.ToTable("Stories");
                 });
 
+            modelBuilder.Entity("TourGuide.Api.Data.StoryAudio", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<int>("StoryId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Voice")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)");
+
+                    b.Property<byte[]>("Wav")
+                        .IsRequired()
+                        .HasColumnType("longblob");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StoryId", "Voice")
+                        .IsUnique();
+
+                    b.ToTable("StoryAudios");
+                });
+
             modelBuilder.Entity("TourGuide.Api.Data.Story", b =>
                 {
                     b.HasOne("TourGuide.Api.Data.Place", "Place")
@@ -84,6 +115,17 @@ namespace TourGuide.Api.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Place");
+                });
+
+            modelBuilder.Entity("TourGuide.Api.Data.StoryAudio", b =>
+                {
+                    b.HasOne("TourGuide.Api.Data.Story", "Story")
+                        .WithMany()
+                        .HasForeignKey("StoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Story");
                 });
 
             modelBuilder.Entity("TourGuide.Api.Data.Place", b =>

@@ -46,6 +46,10 @@ public class ConfigValidationTests
     [InlineData("Gemini:Model", "")]
     [InlineData("Gemini:Model", "../files")]
     [InlineData("Gemini:TimeoutSeconds", "0")]
+    [InlineData("Gemini:SpeechModel", "../files")]
+    [InlineData("Gemini:Voice", "Charon/../x")]
+    [InlineData("Gemini:Voice", "")]
+    [InlineData("Gemini:SpeechTimeoutSeconds", "0")]
     [InlineData("Database:TimeoutSeconds", "0")]
     public void InvalidSetting_StopsTheApp(string key, string value)
     {
