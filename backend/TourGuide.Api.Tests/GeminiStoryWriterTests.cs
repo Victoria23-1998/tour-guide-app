@@ -49,7 +49,7 @@ public class GeminiStoryWriterTests
         using var body = JsonDocument.Parse(handler.Body!);
         var system = body.RootElement.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString();
         Assert.Contains("Retell it in Spanish", system);
-        Assert.Contains("No exclamations", system);
+        Assert.Contains("no exclamation marks", system);
         var content = body.RootElement.GetProperty("contents")[0];
         Assert.Equal("user", content.GetProperty("role").GetString());
         var article = content.GetProperty("parts")[0].GetProperty("text").GetString();

@@ -33,7 +33,7 @@ public class GeminiOptions
     // How the voice should sound. Sent apart from the text, so it is never read aloud.
     [Required, MaxLength(300)]
     public string SpeechStyle { get; set; } =
-        "calm, natural and conversational, like a local telling a friend about the place; not theatrical";
+        "serious, calm and informative, like the narrator of a museum audio guide; steady pace; not theatrical";
 
     // Audio takes longer than text (about 10 s for 30 s of speech). Per try: a 5xx gets one more try.
     // The phone stops waiting after 60 s and uses its own voice; the recording is still saved for next time.

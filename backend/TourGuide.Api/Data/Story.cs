@@ -18,4 +18,6 @@ public class Story
     public required string Text { get; set; }
     // The AI model that wrote the text.
     public required string Model { get; set; }
+    // The StoryPrompt.Version that wrote the text. An older one is written again on the next request.
+    public int PromptVersion { get; set; }
 }

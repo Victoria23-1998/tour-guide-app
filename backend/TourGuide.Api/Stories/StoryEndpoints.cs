@@ -98,7 +98,8 @@ public static partial class StoryEndpoints
             new(pageId, place.Title, text, textLanguage, articleUrl,
                 saved && speechWriter.IsConfigured ? AudioPath(pageId) : null);
 
-        if (saved is not null)
+        // A story written with an older prompt is written again, so prompt changes reach saved stories too.
+        if (saved is not null && saved.PromptVersion >= StoryPrompt.Version)
         {
             return Results.Ok(Response(saved.Text, language, saved: true));
         }
@@ -114,15 +115,20 @@ public static partial class StoryEndpoints
                                    && !cancellationToken.IsCancellationRequested)
         {
             logger.LogError(ex, "Could not get a Wikipedia article");
-            return Results.Problem(
-                statusCode: StatusCodes.Status502BadGateway,
-                title: "Wikipedia is not available",
-                detail: "Could not get this place's story right now. Please try again later.");
+            // A story from an older prompt can't be rewritten now, but it can still be told.
+            return saved is not null
+                ? Results.Ok(Response(saved.Text, language, saved: true))
+                : Results.Problem(
+                    statusCode: StatusCodes.Status502BadGateway,
+                    title: "Wikipedia is not available",
+                    detail: "Could not get this place's story right now. Please try again later.");
         }
 
         if (article is null)
         {
-            return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Place not found");
+            return saved is not null
+                ? Results.Ok(Response(saved.Text, language, saved: true))
+                : Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Place not found");
         }
 
         // 3. Ask the AI. If it can't write the story, the user hears the Wikipedia intro instead (free).
@@ -134,15 +140,17 @@ public static partial class StoryEndpoints
         }
         catch (StoryWriterException)
         {
-            // The writer already logged the cause.
-            return Results.Ok(Response(StoryFallback.ForSpeech(article.Extract), article.Language, saved: false));
+            // The writer already logged the cause. A story from an older prompt still beats the raw Wikipedia text.
+            return saved is not null
+                ? Results.Ok(Response(saved.Text, language, saved: true))
+                : Results.Ok(Response(StoryFallback.ForSpeech(article.Extract), article.Language, saved: false));
         }
 
-        // 4. Save it. If saving fails, still give the user the story we have.
+        // 4. Save it (replacing an older one). If saving fails, still give the user the story we have.
         try
         {
             using var limit = Limit(timeout, cancellationToken);
-            var text = await SaveStoryAsync(db, pageId, language, written, limit.Token)
+            var text = await SaveStoryAsync(db, pageId, language, written, saved?.Id, limit.Token)
                 .WaitAsync(timeout, cancellationToken);
             return Results.Ok(Response(text, language, saved: true));
         }
@@ -178,15 +186,48 @@ public static partial class StoryEndpoints
             .FirstOrDefaultAsync(story => story.PageId == pageId && story.Language == language, cancellationToken);
 
     // Returns the saved text: ours, or the one a parallel request saved first.
+    // olderStoryId: a story from an older prompt, replaced in place (same id) rather than added.
     private static async Task<string> SaveStoryAsync(
-        TourGuideDbContext db, int pageId, string language, WrittenStory written, CancellationToken cancellationToken)
+        TourGuideDbContext db,
+        int pageId,
+        string language,
+        WrittenStory written,
+        int? olderStoryId,
+        CancellationToken cancellationToken)
     {
+        var model = DbText.Truncate(written.Model, Story.ModelMaxLength);
+
+        if (olderStoryId is { } id)
+        {
+            // The old story and its recordings are deleted, and ours is added with a new id. So a recording of the
+            // old text that finishes later can't be saved for the new text: its story id no longer exists.
+            // Deleted only if it is still old, so of two parallel rewrites, only the first one replaces it.
+            int deleted;
+            await using (var transaction = await db.Database.BeginTransactionAsync(cancellationToken))
+            {
+                await db.StoryAudios.Where(audio => audio.StoryId == id).ExecuteDeleteAsync(cancellationToken);
+                deleted = await db.Stories
+                    .Where(story => story.Id == id && story.PromptVersion < StoryPrompt.Version)
+                    .ExecuteDeleteAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+
+            if (deleted == 0
+                && await FindStoryAsync(db, pageId, language, cancellationToken) is { } current
+                && current.PromptVersion >= StoryPrompt.Version)
+            {
+                // A parallel request rewrote it first: return its story, like a parallel insert below.
+                return current.Text;
+            }
+        }
+
         db.Stories.Add(new Story
         {
             PageId = pageId,
             Language = language,
             Text = written.Text,
-            Model = DbText.Truncate(written.Model, Story.ModelMaxLength),
+            Model = model,
+            PromptVersion = StoryPrompt.Version,
         });
 
         try
