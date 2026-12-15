@@ -81,6 +81,34 @@ public class WikipediaClientTests
         var places = await client.GetNearbyAsync(40.4168, -3.7038, 1000);
 
         Assert.Equal(("Sol (Madrid)", "en"), (places[0].Title, places[0].Language));
+        Assert.All(places, place => Assert.False(place.TitleChecked));
+    }
+
+    [Fact]
+    public async Task GetNearbyAsync_DoesNotWaitLong_ForSlowSpanishTitles()
+    {
+        var handler = new SlowLangLinksHandler();
+        var client = new WikipediaClient(new HttpClient(handler),
+            Options.Create(new WikipediaOptions { SearchLanguage = "en", PreferredLanguage = "es" }),
+            NullLogger<WikipediaClient>.Instance);
+        var started = DateTime.UtcNow;
+
+        var places = await client.GetNearbyAsync(40.4168, -3.7038, 1000);
+
+        Assert.InRange(DateTime.UtcNow - started, TimeSpan.Zero, WikipediaClient.TitlesTimeout + TimeSpan.FromSeconds(2));
+        Assert.Equal(("Sol (Madrid)", false), (places[0].Title, places[0].TitleChecked));
+    }
+
+    [Fact]
+    public async Task GetNearbyAsync_DoesNotSendTitleChecked_ToThePhone()
+    {
+        var client = CreateClient(GeoSearchJson, out _, preferredLanguage: "en");
+        var places = await client.GetNearbyAsync(40.4168, -3.7038, 1000);
+
+        var json = System.Text.Json.JsonSerializer.Serialize(places[0], System.Text.Json.JsonSerializerOptions.Web);
+
+        Assert.DoesNotContain("titleChecked", json);
+        Assert.Contains("\"language\":\"en\"", json);
     }
 
     [Fact]
@@ -191,6 +219,23 @@ public class WikipediaClientTests
         handler = new StubHandler(respond);
         var options = Options.Create(new WikipediaOptions { SearchLanguage = "en", PreferredLanguage = preferredLanguage });
         return new WikipediaClient(new HttpClient(handler), options, NullLogger<WikipediaClient>.Instance);
+    }
+
+    // Geosearch answers at once; the langlinks request never does (until it is cancelled).
+    private class SlowLangLinksHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (!request.RequestUri!.Query.Contains("list=geosearch"))
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(GeoSearchJson, Encoding.UTF8, "application/json"),
+            };
+        }
     }
 
     private class StubHandler(Func<Uri, string> respond) : HttpMessageHandler

@@ -6,17 +6,18 @@ public class WikipediaOptions
 {
     public const string SectionName = "Wikipedia";
 
-    // A Wikipedia language code ("en", "es", "pt-br"…). It becomes part of a host name, so only lowercase
-    // letters and dashes are allowed, and it fits the Language columns (10 characters).
-    private const string LanguagePattern = "^[a-z][a-z-]{1,9}$";
+    // A Wikipedia language code ("en", "es", "be-tarask"…). It becomes part of a host name, so it must be
+    // letter groups joined by single dashes, and it must fit the Language columns (10 characters).
+    private const string LanguagePattern = "^[a-z]{2,3}(-[a-z]+)*$";
+    private const int LanguageMaxLength = 10;
 
     // Places are found in this Wikipedia: English has the most articles with coordinates worldwide.
-    [Required, RegularExpression(LanguagePattern)]
+    [Required, RegularExpression(LanguagePattern), MaxLength(LanguageMaxLength)]
     public string SearchLanguage { get; set; } = "en";
 
     // Titles, articles and stories use this language. A place whose article doesn't exist in it keeps its
     // SearchLanguage title, and the AI still writes its story in this language.
-    [Required, RegularExpression(LanguagePattern)]
+    [Required, RegularExpression(LanguagePattern), MaxLength(LanguageMaxLength)]
     public string PreferredLanguage { get; set; } = "es";
 
     // Wikimedia requires a descriptive User-Agent with contact info.

@@ -10,6 +10,9 @@ public class WikipediaClient(
 {
     private const int MaxResults = 20;
 
+    // The preferred-language titles wait at most this long; then the map shows the English titles.
+    public static readonly TimeSpan TitlesTimeout = TimeSpan.FromSeconds(3);
+
     public async Task<IReadOnlyList<NearbyPlace>> GetNearbyAsync(
         double lat, double lon, int radiusMeters, CancellationToken cancellationToken = default)
     {
@@ -39,6 +42,11 @@ public class WikipediaClient(
         }
 
         var titles = await GetPreferredTitlesAsync(places, preferred, cancellationToken);
+        if (titles is null)
+        {
+            return places.Select(place => place with { TitleChecked = false }).ToList();
+        }
+
         return places
             .Select(place => titles.TryGetValue(place.PageId, out var title)
                 ? place with { Title = title, Language = preferred }
@@ -47,8 +55,9 @@ public class WikipediaClient(
     }
 
     // Page id → title of the same article in the preferred-language Wikipedia (one request for all places).
-    // The titles are a nice extra: if this request fails, the places keep their search-language titles.
-    private async Task<Dictionary<int, string>> GetPreferredTitlesAsync(
+    // The titles are a nice extra: if this request fails or is slow, it returns null and the places keep
+    // their search-language titles, so the map isn't held up.
+    private async Task<Dictionary<int, string>?> GetPreferredTitlesAsync(
         IReadOnlyList<NearbyPlace> places, string language, CancellationToken cancellationToken)
     {
         var pageIds = string.Join('|', places.Select(place => place.PageId.ToString(CultureInfo.InvariantCulture)));
@@ -57,7 +66,9 @@ public class WikipediaClient(
 
         try
         {
-            var response = await httpClient.GetFromJsonAsync<LangLinksResponse>(url, cancellationToken);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(TitlesTimeout);
+            var response = await httpClient.GetFromJsonAsync<LangLinksResponse>(url, limit.Token);
             if (response?.Error is { } error)
             {
                 throw new HttpRequestException($"Wikipedia error '{error.Code}': {error.Info}");
@@ -69,12 +80,14 @@ public class WikipediaClient(
                 .DistinctBy(item => item.PageId)
                 .ToDictionary(item => item.PageId, item => item.Link!.Title);
         }
-        // TaskCanceledException is the HttpClient timeout, unless the caller cancelled the request.
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException
+        // OperationCanceledException is a timeout (ours or HttpClient's), unless the caller cancelled the request.
+        // NotSupportedException: the answer was not JSON (e.g. an unsupported charset).
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException
+                                       or NotSupportedException
                                    && !cancellationToken.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Could not get the {Language} titles of nearby places", language);
-            return [];
+            return null;
         }
     }
 

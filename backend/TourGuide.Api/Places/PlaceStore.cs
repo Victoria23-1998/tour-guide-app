@@ -27,8 +27,12 @@ public class PlaceStore(TourGuideDbContext db) : IPlaceStore
             }
 
             // EF Core only writes the values that changed, so an unchanged place costs no UPDATE.
-            place.Title = DbText.Truncate(nearby.Title, Place.TitleMaxLength);
-            place.Language = nearby.Language;
+            // An unchecked title must not replace a Spanish title saved earlier with the English one.
+            if (nearby.TitleChecked || db.Entry(place).State == EntityState.Added)
+            {
+                place.Title = DbText.Truncate(nearby.Title, Place.TitleMaxLength);
+                place.Language = nearby.Language;
+            }
             place.Lat = nearby.Lat;
             place.Lon = nearby.Lon;
         }

@@ -53,7 +53,8 @@ export class Narrator {
       const utterance = new Utterance(chunk);
       // Without a matching voice (or before the browser has loaded its voices), the language still
       // lets the browser choose a voice that can read the text.
-      utterance.lang = voice?.lang ?? language;
+      // Android writes "es_US"; utterance.lang must be a standard tag ("es-US").
+      utterance.lang = voice?.lang.replace('_', '-') ?? language;
       if (voice) {
         utterance.voice = voice;
       }

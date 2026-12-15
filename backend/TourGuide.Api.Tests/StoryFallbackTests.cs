@@ -29,6 +29,23 @@ public class StoryFallbackTests
     }
 
     [Fact]
+    public void ForSpeech_RemovesPronunciationGuidesAndAsides()
+    {
+        var text = "Madrid (pronunciación en AFI: [maˈðɾið]) es la capital de España (desde 1561), "
+                   + "y su ciudad más poblada [1].";
+
+        Assert.Equal("Madrid es la capital de España, y su ciudad más poblada.", StoryFallback.ForSpeech(text));
+    }
+
+    [Fact]
+    public void ForSpeech_TurnsFootnoteGapsIntoSpaces()
+    {
+        var text = "La residencia de los reyes de España​y del presidente,​​ en Madrid.";
+
+        Assert.Equal("La residencia de los reyes de España y del presidente, en Madrid.", StoryFallback.ForSpeech(text));
+    }
+
+    [Fact]
     public void Shorten_CutsAtASpace_WhenNoSentenceEndsInTime()
     {
         var text = "Una frase muy larga sin ningún punto que siga y siga sin parar nunca jamás";

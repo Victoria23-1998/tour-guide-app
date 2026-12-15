@@ -59,7 +59,8 @@ public class GeminiStoryWriter(
             logger.LogWarning(ex, "The Gemini API did not answer in time");
             throw new StoryWriterException("The story service timed out.", ex);
         }
-        catch (JsonException ex)
+        // NotSupportedException: the answer was not JSON (e.g. a proxy's page with an unsupported charset).
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
             logger.LogError(ex, "Could not read the Gemini API response");
             throw new StoryWriterException("The story service failed.", ex);

@@ -122,7 +122,7 @@ public static class StoryEndpoints
         catch (StoryWriterException)
         {
             // The writer already logged the cause.
-            return Results.Ok(Response(StoryFallback.Shorten(article.Extract), article.Language));
+            return Results.Ok(Response(StoryFallback.ForSpeech(article.Extract), article.Language));
         }
 
         // 4. Save it. If saving fails, still give the user the story we have.

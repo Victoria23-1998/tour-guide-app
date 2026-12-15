@@ -58,6 +58,17 @@ describe('Narrator', () => {
     expect(spoken[0].voice?.name).toBe('Monica');
   });
 
+  it("sets a standard language tag for Android's voices", () => {
+    synthesis.getVoices = () => [
+      { name: 'Google español', lang: 'es_US', default: false } as SpeechSynthesisVoice,
+    ];
+    const narrator = TestBed.inject(Narrator);
+
+    narrator.speak('Hola.', 'es');
+
+    expect(spoken[0].lang).toBe('es-US');
+  });
+
   it('still sets the language when no voice matches', () => {
     const narrator = TestBed.inject(Narrator);
 

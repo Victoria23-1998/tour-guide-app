@@ -59,6 +59,22 @@ public sealed class PlaceStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveAsync_KeepsTheSavedTitle_WhenTheTitleWasNotChecked()
+    {
+        // The Spanish title lookup failed this time: the English stand-in must not replace the Spanish title.
+        await SaveAsync(new NearbyPlace(1, "Puerta del Sol", 40.4169, -3.7035, 10, "es"));
+        await SaveAsync(
+            new NearbyPlace(1, "Sol (Madrid)", 40.4170, -3.7035, 10, "en", TitleChecked: false),
+            new NearbyPlace(2, "Plaza Mayor", 40.4155, -3.7074, 360, "en", TitleChecked: false));
+
+        using var db = new TourGuideDbContext(options);
+        var places = db.Places.OrderBy(p => p.PageId).ToList();
+        Assert.Equal(("Puerta del Sol", "es", 40.4170), (places[0].Title, places[0].Language, places[0].Lat));
+        // A new place is saved with the title it has.
+        Assert.Equal(("Plaza Mayor", "en"), (places[1].Title, places[1].Language));
+    }
+
+    [Fact]
     public async Task SaveAsync_KeepsOneRow_WhenAPageIsRepeated()
     {
         await SaveAsync(
