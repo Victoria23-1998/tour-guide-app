@@ -27,23 +27,11 @@ public class PlaceStore(TourGuideDbContext db) : IPlaceStore
             }
 
             // EF Core only writes the values that changed, so an unchanged place costs no UPDATE.
-            place.Title = Truncate(nearby.Title, Place.TitleMaxLength);
+            place.Title = DbText.Truncate(nearby.Title, Place.TitleMaxLength);
             place.Lat = nearby.Lat;
             place.Lon = nearby.Lon;
         }
 
         await db.SaveChangesAsync(cancellationToken);
-    }
-
-    private static string Truncate(string value, int maxLength)
-    {
-        if (value.Length <= maxLength)
-        {
-            return value;
-        }
-
-        // Don't cut an emoji (a UTF-16 surrogate pair) in half.
-        var length = char.IsHighSurrogate(value[maxLength - 1]) ? maxLength - 1 : maxLength;
-        return value[..length];
     }
 }

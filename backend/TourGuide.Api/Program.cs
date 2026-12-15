@@ -1,7 +1,8 @@
-using Microsoft.Extensions.Options;
+using TourGuide.Api.Ai;
 using TourGuide.Api.Cors;
 using TourGuide.Api.Data;
 using TourGuide.Api.Places;
+using TourGuide.Api.Stories;
 using TourGuide.Api.Wikipedia;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -10,24 +11,12 @@ var builder = WebApplication.CreateBuilder(args);
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 
-// ValidateOnStart: a bad "Wikipedia" config stops the app at startup, not on the first request.
-builder.Services.AddOptions<WikipediaOptions>()
-    .Bind(builder.Configuration.GetSection(WikipediaOptions.SectionName))
-    .ValidateDataAnnotations()
-    .ValidateOnStart();
-
+builder.Services.AddWikipedia(builder.Configuration);
 builder.Services.AddFrontendCors(builder.Configuration);
-
 builder.Services.AddTourGuideDatabase(builder.Configuration);
+builder.Services.AddStoryWriter(builder.Configuration);
 builder.Services.AddScoped<IPlaceStore, PlaceStore>();
-
-builder.Services.AddHttpClient<IWikipediaClient, WikipediaClient>((services, client) =>
-{
-    var options = services.GetRequiredService<IOptions<WikipediaOptions>>().Value;
-    client.BaseAddress = new Uri(options.BaseUrl);
-    client.DefaultRequestHeaders.UserAgent.ParseAdd(options.UserAgent);
-    client.Timeout = TimeSpan.FromSeconds(10);
-});
+builder.Services.AddStoryRateLimiter();
 
 var app = builder.Build();
 
@@ -44,8 +33,10 @@ else
 }
 
 app.UseCors();
+app.UseRateLimiter();
 
 app.MapPlacesEndpoints();
+app.MapStoryEndpoints();
 
 app.Run();
 

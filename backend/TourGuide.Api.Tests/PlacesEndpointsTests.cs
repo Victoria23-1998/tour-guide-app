@@ -2,9 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 using TourGuide.Api.Places;
 using TourGuide.Api.Wikipedia;
 
@@ -67,19 +65,6 @@ public class PlacesEndpointsTests(TourGuideApiFactory factory) : IClassFixture<T
     }
 
     [Fact]
-    public void App_DoesNotStart_WithoutConnectionString()
-    {
-        var badFactory = factory.WithWebHostBuilder(builder =>
-            builder.ConfigureAppConfiguration((_, config) =>
-                config.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["ConnectionStrings:TourGuide"] = "",
-                })));
-
-        Assert.Throws<OptionsValidationException>(() => badFactory.CreateClient());
-    }
-
-    [Fact]
     public async Task Nearby_ReturnsPlaces()
     {
         var fake = new FakeWikipediaClient
@@ -133,18 +118,7 @@ public class PlacesEndpointsTests(TourGuideApiFactory factory) : IClassFixture<T
         Assert.Equal(300, fake.LastRadius);
     }
 
-    [Theory]
-    [InlineData("Wikipedia:BaseUrl", "")]
-    [InlineData("Wikipedia:BaseUrl", "not a url")]
-    [InlineData("Wikipedia:UserAgent", "")]
-    public void App_DoesNotStart_WithInvalidWikipediaConfig(string key, string value)
-    {
-        var badFactory = factory.WithWebHostBuilder(builder =>
-            builder.ConfigureAppConfiguration((_, config) =>
-                config.AddInMemoryCollection(new Dictionary<string, string?> { [key] = value })));
-
-        Assert.Throws<OptionsValidationException>(() => badFactory.CreateClient());
-    }
+    // Invalid configuration is tested in ConfigValidationTests.
 
     [Fact]
     public async Task Nearby_ReturnsBadGateway_WhenWikipediaFails()
@@ -172,21 +146,5 @@ public class PlacesEndpointsTests(TourGuideApiFactory factory) : IClassFixture<T
     {
         public Task SaveAsync(IReadOnlyList<NearbyPlace> places, CancellationToken cancellationToken = default) =>
             Task.FromException(error);
-    }
-
-    private class FakeWikipediaClient : IWikipediaClient
-    {
-        public List<NearbyPlace> Places { get; init; } = [];
-        public Exception? Error { get; init; }
-        public int? LastRadius { get; private set; }
-
-        public Task<IReadOnlyList<NearbyPlace>> GetNearbyAsync(
-            double lat, double lon, int radiusMeters, CancellationToken cancellationToken = default)
-        {
-            LastRadius = radiusMeters;
-            return Error is null
-                ? Task.FromResult<IReadOnlyList<NearbyPlace>>(Places)
-                : Task.FromException<IReadOnlyList<NearbyPlace>>(Error);
-        }
     }
 }

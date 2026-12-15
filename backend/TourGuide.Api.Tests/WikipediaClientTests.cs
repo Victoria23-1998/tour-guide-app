@@ -68,6 +68,51 @@ public class WikipediaClientTests
         await Assert.ThrowsAsync<HttpRequestException>(() => client.GetNearbyAsync(0, 0, 1000));
     }
 
+    [Fact]
+    public async Task GetArticleAsync_MapsIntroAndCoordinates()
+    {
+        var client = CreateClient("""
+            {
+              "batchcomplete": true,
+              "query": { "pages": [ {
+                "pageid": 2554593, "ns": 0, "title": "Puerta del Sol",
+                "extract": "  The Puerta del Sol is a public square in Madrid.  ",
+                "coordinates": [ { "lat": 40.4169, "lon": -3.7035, "primary": true, "globe": "earth" } ]
+              } ] }
+            }
+            """, out var handler);
+
+        var article = await client.GetArticleAsync(2554593);
+
+        Assert.NotNull(article);
+        Assert.Equal("Puerta del Sol", article.Title);
+        Assert.Equal("The Puerta del Sol is a public square in Madrid.", article.Extract);
+        Assert.Equal(40.4169, article.Lat);
+        Assert.Equal(-3.7035, article.Lon);
+        var query = Uri.UnescapeDataString(handler.LastRequestUri!.Query);
+        Assert.Contains("pageids=2554593", query);
+        Assert.Contains("prop=extracts|coordinates", query);
+        Assert.Contains("explaintext=1", query);
+    }
+
+    [Theory]
+    [InlineData("""{ "query": { "pages": [ { "pageid": 0, "title": "Nope", "missing": true } ] } }""")]
+    [InlineData("""{ "query": { "pages": [ { "pageid": 5, "title": "Empty", "extract": "" } ] } }""")]
+    public async Task GetArticleAsync_ReturnsNull_ForMissingOrEmptyPages(string json)
+    {
+        var client = CreateClient(json, out _);
+
+        Assert.Null(await client.GetArticleAsync(5));
+    }
+
+    [Fact]
+    public async Task GetArticleAsync_ThrowsWhenWikipediaReturnsError()
+    {
+        var client = CreateClient(ErrorJson, out _);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.GetArticleAsync(1));
+    }
+
     private static WikipediaClient CreateClient(string json, out StubHandler handler)
     {
         handler = new StubHandler(json);

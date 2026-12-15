@@ -18,8 +18,13 @@ An audio tour guide PWA: the phone sends GPS coordinates, the backend finds near
   - `/api/places/nearby` saves the returned places through `IPlaceStore`, as best effort: a database error (`DbException`/`DbUpdateException`) logs a warning and still returns 200. Other exceptions are bugs and return 500.
   - **Privacy:** we store places, never the user's position, and the `Places` and `Stories` tables have **no timestamps**. The times when nearby places were saved or stories were created would reveal where a user walked. Don't add timestamp columns without a privacy review.
   - MySQL in `compose.yaml` is bound to `127.0.0.1`, so other devices on the LAN (the phone) can't reach it.
-  - Not built yet: the AI integration and the story endpoint.
-  - Tests live in [TourGuide.Api.Tests](backend/TourGuide.Api.Tests/) (xUnit + [TourGuideApiFactory](backend/TourGuide.Api.Tests/TourGuideApiFactory.cs), which swaps MySQL for SQLite in memory).
+  - `GET /api/places/{pageId}/story` ([Stories/StoryEndpoints.cs](backend/TourGuide.Api/Stories/StoryEndpoints.cs)) returns `{ pageId, title, text, wikipediaUrl }`. It checks the `Stories` table first. Otherwise it gets the Wikipedia intro (`IWikipediaClient.GetArticleAsync`), has Claude write a narration (`IStoryWriter`), saves it, and returns it. Responses: unknown page 404, Wikipedia or AI failure 502, database unavailable 503 (we don't pay for a story we can't cache). If a parallel request saved first, its story is returned.
+    - **Budget protection:** only places in the `Places` table (shown by `/nearby`) get a story; other page ids are 404 with no Wikipedia or AI call. The endpoint is rate limited to 20 requests per minute per client IP (`AddStoryRateLimiter`, 429).
+    - **Privacy:** story logs never include the page id. A page id with a log timestamp would show where a user was and when.
+  - `Program.cs` only calls the `AddXxx(configuration)` extensions (`AddWikipedia`, `AddFrontendCors`, `AddTourGuideDatabase`, `AddStoryWriter`). Each one validates its options on start, and [ConfigValidationTests](backend/TourGuide.Api.Tests/ConfigValidationTests.cs) checks them through `IStartupValidator`.
+  - **AI:** [Ai/ClaudeStoryWriter.cs](backend/TourGuide.Api/Ai/ClaudeStoryWriter.cs) uses the official `Anthropic` C# SDK (13.x) with `claude-opus-5-5`, effort `low`, and server-side refusal fallback (`server-side-fallback-2026-07-01`, `Fallbacks = new Default()`). In this SDK, beta messages are a union: use `new BetaUserMessageParam { Content = ... }`. The key is `Anthropic:ApiKey` from **user-secrets**; without it, the SDK falls back to the `ANTHROPIC_API_KEY` environment variable. Settings are in `AiOptions` (section `Anthropic`).
+  - The folder is `Ai/`, not `Anthropic/`: a `TourGuide.Api.Anthropic` namespace would hide the SDK's `Anthropic` namespace.
+  - Tests live in [TourGuide.Api.Tests](backend/TourGuide.Api.Tests/) (xUnit + [TourGuideApiFactory](backend/TourGuide.Api.Tests/TourGuideApiFactory.cs), which swaps MySQL for SQLite in memory). Shared fakes (`FakeWikipediaClient`, `FakeStoryWriter`) are in [Fakes.cs](backend/TourGuide.Api.Tests/Fakes.cs). Tests never call Claude.
 - **Frontend** ([frontend/](frontend/)): Angular **22**, standalone components, signals, no NgModules. `routes` is empty. Tailwind CSS **v4** is wired through PostCSS ([.postcssrc.json](frontend/.postcssrc.json), `@import 'tailwindcss'` in [styles.css](frontend/src/styles.css)); there is no `tailwind.config.js`. PWA support (service worker/manifest) is not added yet.
   - [App](frontend/src/app/app.ts) is a full-screen map with a floating header and one bottom message at a time: location problems, the selected place card, a places error, or loading and empty pills.
   - [UserLocation](frontend/src/app/location/user-location.ts) wraps `navigator.geolocation.watchPosition` and exposes `position` and `status` signals.
@@ -48,6 +53,12 @@ dotnet test TourGuide.slnx --filter "FullyQualifiedName~PlacesEndpointsTests"   
 ```
 
 If a running `dotnet run` locks `bin/`, build somewhere else with `--artifacts-path <temp dir>`.
+
+**Windows Smart App Control** is on on the dev machine. It blocks newly built unsigned binaries ("Una directiva de Control de aplicaciones bloqueó este archivo"), often the test DLL. The API project sets `UseAppHost=false`, so `dotnet run` goes through the signed `dotnet.exe`. If tests are blocked, run them in a Linux container from the repo root:
+
+```powershell
+docker run --rm -v "${PWD}/backend:/src" -v tourguide-nuget:/root/.nuget/packages -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet test TourGuide.slnx --artifacts-path /tmp/artifacts
+```
 
 Database (MySQL in Docker from the repo root, EF Core from `backend`). `dotnet-ef` is a local tool, so run `dotnet tool restore` once:
 
