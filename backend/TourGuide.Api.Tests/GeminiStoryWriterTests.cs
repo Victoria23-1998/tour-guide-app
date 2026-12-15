@@ -76,6 +76,31 @@ public class GeminiStoryWriterTests
         await Assert.ThrowsAsync<StoryWriterException>(() => writer.WriteAsync(Article, "es"));
     }
 
+    [Fact]
+    public async Task WriteAsync_TriesOnceMore_WhenGoogleIsBusy()
+    {
+        var answers = new Queue<HttpStatusCode>([HttpStatusCode.ServiceUnavailable, HttpStatusCode.OK]);
+        var handler = new StubHandler(_ => Json(answers.Dequeue(), StoryJson));
+        var writer = new GeminiStoryWriter(new HttpClient(handler), Options("test-key"), NullLogger<GeminiStoryWriter>.Instance);
+
+        var story = await writer.WriteAsync(Article, "es");
+
+        Assert.Equal("Estás frente a la Torre de Londres.", story.Text);
+        Assert.Equal(2, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, 2)]
+    [InlineData(HttpStatusCode.TooManyRequests, 1)] // The quota won't be back in a second.
+    [InlineData(HttpStatusCode.BadRequest, 1)]
+    public async Task WriteAsync_TriesAtMostTwice_AndOnlyForServerErrors(HttpStatusCode status, int calls)
+    {
+        var writer = CreateWriter(status, "{}", out var handler);
+
+        await Assert.ThrowsAsync<StoryWriterException>(() => writer.WriteAsync(Article, "es"));
+        Assert.Equal(calls, handler.Calls);
+    }
+
     [Theory]
     [InlineData("""{ "candidates": [ { "content": { "parts": [ { "text": "Estás frente a" } ] }, "finishReason": "MAX_TOKENS" } ] }""")]
     [InlineData("""{ "candidates": [ { "finishReason": "SAFETY" } ] }""")]
@@ -113,21 +138,25 @@ public class GeminiStoryWriterTests
     private static GeminiStoryWriter CreateWriter(
         HttpStatusCode status, string json, out StubHandler handler, string? apiKey = "test-key")
     {
-        handler = new StubHandler(_ => new HttpResponseMessage(status)
-        {
-            Content = new StringContent(json, Encoding.UTF8, "application/json"),
-        });
+        handler = new StubHandler(_ => Json(status, json));
         return new GeminiStoryWriter(new HttpClient(handler), Options(apiKey), NullLogger<GeminiStoryWriter>.Instance);
     }
+
+    private static HttpResponseMessage Json(HttpStatusCode status, string json) => new(status)
+    {
+        Content = new StringContent(json, Encoding.UTF8, "application/json"),
+    };
 
     private class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
         public HttpRequestMessage? Request { get; private set; }
         public string? Body { get; private set; }
+        public int Calls { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Calls++;
             Request = request;
             Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
             return respond(request);

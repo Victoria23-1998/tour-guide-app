@@ -16,7 +16,8 @@ public class GeminiOptions
     [Required, RegularExpression("^[a-z0-9][a-z0-9.-]*$")]
     public string Model { get; set; } = "gemini-3.5-flash-lite";
 
-    // A story request waits for this. There is no retry: on a failure the user gets the Wikipedia text.
+    // Each try waits at most this long. A server error (503 "high demand") gets one more try; any other
+    // failure gives the user the Wikipedia text.
     [Range(5, 120)]
     public int TimeoutSeconds { get; set; } = 30;
 }

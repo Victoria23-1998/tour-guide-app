@@ -23,21 +23,26 @@ public class GeminiStoryWriter(
             throw new StoryWriterException("The story service is not configured.");
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"{ApiUrl}{settings.Model}:generateContent")
+        // A new message for each attempt: HttpClient can't send the same one twice.
+        HttpRequestMessage NewRequest()
         {
-            Content = JsonContent.Create(new GenerateRequest(
-                SystemInstruction: new Content([new Part(StoryPrompt.System(language))]),
-                Contents: [new Content([new Part(StoryPrompt.Article(article))], Role: "user")],
-                // Room for the model's thinking too, which counts as output on some models. A story is ~250 tokens.
-                GenerationConfig: new GenerationConfig(MaxOutputTokens: 4096))),
-        };
-        // The key goes in a header, not in "?key=" like Google's examples, so it never appears in a logged URL.
-        request.Headers.Add("x-goog-api-key", settings.ApiKey);
+            var request = new HttpRequestMessage(HttpMethod.Post, $"{ApiUrl}{settings.Model}:generateContent")
+            {
+                Content = JsonContent.Create(new GenerateRequest(
+                    SystemInstruction: new Content([new Part(StoryPrompt.System(language))]),
+                    Contents: [new Content([new Part(StoryPrompt.Article(article))], Role: "user")],
+                    // Room for the model's thinking too, which counts as output on some models. A story is ~250 tokens.
+                    GenerationConfig: new GenerationConfig(MaxOutputTokens: 4096))),
+            };
+            // The key goes in a header, not in "?key=" like Google's examples, so it never appears in a logged URL.
+            request.Headers.Add("x-goog-api-key", settings.ApiKey);
+            return request;
+        }
 
         GenerateResponse? body;
         try
         {
-            using var response = await httpClient.SendAsync(request, cancellationToken);
+            using var response = await SendAsync(NewRequest, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 await LogFailureAsync(response, cancellationToken);
@@ -90,6 +95,30 @@ public class GeminiStoryWriter(
 
         return new WrittenStory(text, body!.ModelVersion ?? settings.Model);
     }
+
+    // Gemini often answers 503 "high demand" for a moment, so a server error gets one more try after a short
+    // pause. Not a 429: the free quota won't be back in a second, and another try would only use more of it.
+    private async Task<HttpResponseMessage> SendAsync(
+        Func<HttpRequestMessage> newRequest, CancellationToken cancellationToken)
+    {
+        using (var first = newRequest())
+        {
+            var response = await httpClient.SendAsync(first, cancellationToken);
+            if ((int)response.StatusCode < 500)
+            {
+                return response;
+            }
+
+            logger.LogWarning("Gemini API answered {StatusCode}, trying once more", (int)response.StatusCode);
+            response.Dispose();
+        }
+
+        await Task.Delay(RetryDelay, cancellationToken);
+        using var second = newRequest();
+        return await httpClient.SendAsync(second, cancellationToken);
+    }
+
+    public static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
 
     // Google's error body says why ("API_KEY_INVALID", "RESOURCE_EXHAUSTED"…). It never contains the key.
     private async Task LogFailureAsync(HttpResponseMessage response, CancellationToken cancellationToken)
