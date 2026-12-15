@@ -20,6 +20,8 @@ builder.Services.AddStoryRateLimiter();
 
 var app = builder.Build();
 
+app.MigrateDatabaseIfConfigured();
+
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
