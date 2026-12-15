@@ -278,11 +278,24 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
         Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
     }
 
-    private HttpClient CreateClient(IWikipediaClient wikipedia, IStoryWriter writer) =>
+    [Fact]
+    public async Task Story_HasNoAudioUrl_WhenTheVoiceHasNoKey()
+    {
+        SeedPlace(115);
+        var client = CreateClient(SpanishArticle(), new FakeStoryWriter(), new FakeSpeechWriter { IsConfigured = false });
+
+        var story = await client.GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/115/story");
+
+        Assert.NotNull(story!.Text);
+        Assert.Null(story.AudioUrl);
+    }
+
+    private HttpClient CreateClient(IWikipediaClient wikipedia, IStoryWriter writer, ISpeechWriter? voice = null) =>
         factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.AddSingleton(wikipedia);
             services.AddSingleton(writer);
+            services.AddSingleton(voice ?? new FakeSpeechWriter());
         })).CreateClient();
 
     private class RacingStoryWriter(TourGuideApiFactory factory, int pageId) : IStoryWriter

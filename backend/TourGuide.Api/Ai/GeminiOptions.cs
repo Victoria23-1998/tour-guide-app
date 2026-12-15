@@ -35,7 +35,8 @@ public class GeminiOptions
     public string SpeechStyle { get; set; } =
         "calm, natural and conversational, like a local telling a friend about the place; not theatrical";
 
-    // Audio takes longer than text: about a minute of speech.
+    // Audio takes longer than text (about 10 s for 30 s of speech). Per try: a 5xx gets one more try.
+    // The phone stops waiting after 60 s and uses its own voice; the recording is still saved for next time.
     [Range(10, 300)]
-    public int SpeechTimeoutSeconds { get; set; } = 90;
+    public int SpeechTimeoutSeconds { get; set; } = 45;
 }

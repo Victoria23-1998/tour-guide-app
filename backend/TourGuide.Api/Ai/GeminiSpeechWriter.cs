@@ -16,6 +16,8 @@ public class GeminiSpeechWriter(
 
     public string Voice => options.Value.Voice;
 
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(options.Value.ApiKey);
+
     public async Task<SpokenStory> SpeakAsync(string text, CancellationToken cancellationToken = default)
     {
         var settings = options.Value;

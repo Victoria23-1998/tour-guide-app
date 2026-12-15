@@ -115,6 +115,62 @@ public class StoryAudioEndpointTests(TourGuideApiFactory factory) : IClassFixtur
         Assert.Equal(0, voice.Calls);
     }
 
+    [Fact]
+    public async Task Audio_IsStillSaved_WhenTheListenerStopsWaiting()
+    {
+        // The quota is spent once Google starts recording, so the recording is kept for the next Listen.
+        SeedStory(208);
+        var voice = new GatedSpeechWriter();
+        var client = CreateClient(voice);
+        using var stop = new CancellationTokenSource();
+
+        var request = client.GetAsync("/api/places/208/story/audio", stop.Token);
+        await voice.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        voice.Finish.SetResult();
+
+        var saved = false;
+        for (var i = 0; i < 50 && !saved; i++)
+        {
+            await Task.Delay(100);
+            using var db = factory.CreateDbContext();
+            saved = db.StoryAudios.Any(a => a.Story.PageId == 208);
+        }
+        Assert.True(saved);
+    }
+
+    [Fact]
+    public async Task Audio_HasItsOwnRateLimit()
+    {
+        // A fresh host: every Listen asks for the story and then the audio, so they don't share one limit.
+        var client = CreateClient(new FakeSpeechWriter());
+        for (var i = 0; i < Stories.StoryEndpoints.RequestsPerMinute; i++)
+        {
+            await client.GetAsync("/api/places/209/story");
+        }
+
+        var audio = await client.GetAsync("/api/places/209/story/audio");
+
+        Assert.NotEqual(HttpStatusCode.TooManyRequests, audio.StatusCode);
+    }
+
+    // Records only when the test says so, to stop listening in the middle.
+    private class GatedSpeechWriter : ISpeechWriter
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Finish { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string Voice => "Gated";
+        public bool IsConfigured => true;
+
+        public async Task<SpokenStory> SpeakAsync(string text, CancellationToken cancellationToken = default)
+        {
+            Started.SetResult();
+            await Finish.Task.WaitAsync(cancellationToken);
+            return new SpokenStory([82, 73, 70, 70], "gated");
+        }
+    }
+
     private HttpClient CreateClient(ISpeechWriter voice) =>
         factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             services.AddSingleton(voice))).CreateClient();

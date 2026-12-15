@@ -15,15 +15,20 @@ public static partial class StoryEndpoints
     // Stories use the AI's quota (free, but limited per day) or money, so each client IP gets a limited
     // number per minute.
     public const string RateLimitPolicy = "stories";
+    // Its own limit: every Listen asks for the story and then its audio, so one shared limit would halve both.
+    public const string AudioRateLimitPolicy = "story-audio";
     public const int RequestsPerMinute = 20;
 
     public static IServiceCollection AddStoryRateLimiter(this IServiceCollection services) =>
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.AddPolicy(RateLimitPolicy, context => RateLimitPartition.GetFixedWindowLimiter(
-                context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = RequestsPerMinute, Window = TimeSpan.FromMinutes(1) }));
+            foreach (var policy in new[] { RateLimitPolicy, AudioRateLimitPolicy })
+            {
+                options.AddPolicy(policy, context => RateLimitPartition.GetFixedWindowLimiter(
+                    context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = RequestsPerMinute, Window = TimeSpan.FromMinutes(1) }));
+            }
         });
 
     public static IEndpointRouteBuilder MapStoryEndpoints(this IEndpointRouteBuilder app)
@@ -33,7 +38,7 @@ public static partial class StoryEndpoints
             .RequireRateLimiting(RateLimitPolicy);
         app.MapGet("/api/places/{pageId:int:min(1)}/story/audio", GetStoryAudioAsync)
             .WithName("GetPlaceStoryAudio")
-            .RequireRateLimiting(RateLimitPolicy);
+            .RequireRateLimiting(AudioRateLimitPolicy);
         return app;
     }
 
@@ -49,6 +54,7 @@ public static partial class StoryEndpoints
         TourGuideDbContext db,
         IWikipediaClient wikipedia,
         IStoryWriter storyWriter,
+        ISpeechWriter speechWriter,
         IOptions<WikipediaOptions> wikipediaOptions,
         IOptions<DatabaseSettings> databaseSettings,
         ILoggerFactory loggerFactory,
@@ -89,7 +95,8 @@ public static partial class StoryEndpoints
 
         var articleUrl = WikipediaOptions.ArticleUrl(place.Language, place.Title);
         StoryResponse Response(string text, string textLanguage, bool saved) =>
-            new(pageId, place.Title, text, textLanguage, articleUrl, saved ? AudioPath(pageId) : null);
+            new(pageId, place.Title, text, textLanguage, articleUrl,
+                saved && speechWriter.IsConfigured ? AudioPath(pageId) : null);
 
         if (saved is not null)
         {

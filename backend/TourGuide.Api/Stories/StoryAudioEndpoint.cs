@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -11,11 +12,13 @@ namespace TourGuide.Api.Stories;
 // Logs never name the page: a page id with a log timestamp would show where a user was and when.
 public static partial class StoryEndpoints
 {
-    public static string AudioPath(int pageId) => $"/api/places/{pageId}/story/audio";
+    public static string AudioPath(int pageId) =>
+        string.Create(CultureInfo.InvariantCulture, $"/api/places/{pageId}/story/audio");
 
     private static async Task<IResult> GetStoryAudioAsync(
         int pageId,
         TourGuideDbContext db,
+        IServiceScopeFactory scopes,
         ISpeechWriter speechWriter,
         IOptions<WikipediaOptions> wikipediaOptions,
         IOptions<DatabaseSettings> databaseSettings,
@@ -56,35 +59,17 @@ public static partial class StoryEndpoints
             return Results.File(savedWav, "audio/wav");
         }
 
-        // 2. Ask the AI voice. On a failure the phone reads the text with its own voice.
-        SpokenStory spoken;
-        try
-        {
-            spoken = await speechWriter.SpeakAsync(story.Value.Text, cancellationToken);
-        }
-        catch (StoryWriterException)
-        {
-            // The writer already logged the cause.
-            return Results.Problem(
+        // 2. Record and save it. Not cancelled when the user stops listening or the phone stops waiting:
+        // the voice quota is spent once Google starts, so the recording is kept for the next Listen.
+        // (It is bounded by the HttpClient timeout and the database timeout instead.)
+        var recording = RecordAsync(scopes, story.Value.StoryId, story.Value.Text, voice, speechWriter, timeout, logger);
+        var wav = await recording.WaitAsync(cancellationToken);
+        return wav is null
+            ? Results.Problem(
                 statusCode: StatusCodes.Status502BadGateway,
                 title: "The audio could not be made",
-                detail: "The story will be read with the phone's voice.");
-        }
-
-        // 3. Save it. If saving fails, still give the user the audio we have.
-        try
-        {
-            using var limit = Limit(timeout, cancellationToken);
-            var wav = await SaveAudioAsync(db, story.Value.StoryId, voice, spoken, limit.Token)
-                .WaitAsync(timeout, cancellationToken);
-            return Results.File(wav, "audio/wav");
-        }
-        catch (Exception ex) when (ex is DbException or DbUpdateException or TimeoutException or OperationCanceledException
-                                   && !cancellationToken.IsCancellationRequested)
-        {
-            logger.LogWarning(ex, "Could not save story audio");
-            return Results.File(spoken.Wav, "audio/wav");
-        }
+                detail: "The story will be read with the phone's voice.")
+            : Results.File(wav, "audio/wav");
 
         async Task<((int, string)?, byte[]?)> ReadAsync(CancellationToken token)
         {
@@ -100,6 +85,43 @@ public static partial class StoryEndpoints
 
             var wav = await FindAudioAsync(db, found.Id, voice, token);
             return ((found.Id, found.Text), wav);
+        }
+    }
+
+    // Returns the WAV, or null when the voice failed (the writer logged why). Never throws for a voice or
+    // database failure, so it can finish after the request is gone. It saves through its own scope, because the
+    // request's DbContext is disposed when the request ends.
+    private static async Task<byte[]?> RecordAsync(
+        IServiceScopeFactory scopes,
+        int storyId,
+        string text,
+        string voice,
+        ISpeechWriter speechWriter,
+        TimeSpan timeout,
+        ILogger logger)
+    {
+        SpokenStory spoken;
+        try
+        {
+            spoken = await speechWriter.SpeakAsync(text, CancellationToken.None);
+        }
+        catch (StoryWriterException)
+        {
+            return null;
+        }
+
+        // If saving fails, still give the user the audio we have.
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<TourGuideDbContext>();
+            using var limit = new CancellationTokenSource(timeout);
+            return await SaveAudioAsync(db, storyId, voice, spoken, limit.Token).WaitAsync(timeout);
+        }
+        catch (Exception ex) when (ex is DbException or DbUpdateException or TimeoutException or OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Could not save story audio");
+            return spoken.Wav;
         }
     }
 

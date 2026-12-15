@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { AUDIO_PLAYER, Narrator, pickVoice, splitIntoChunks } from './narrator';
+import { AUDIO_PLAYER, AUDIO_WAIT_MS, Narrator, pickVoice, splitIntoChunks } from './narrator';
 
 /** A fake `<audio>` element: jsdom can't play audio. */
 class FakePlayer {
@@ -207,6 +207,35 @@ describe('Narrator', () => {
       expect(spoken.map((u) => u.text)).toEqual(['Hola.']);
     });
 
+    it('falls back only once when a file both fails to play and fires an error', async () => {
+      player.play.mockReturnValueOnce(Promise.reject(new Error('NotSupportedError')));
+      const narrator = TestBed.inject(Narrator);
+
+      narrator.speak('Hola.', 'es', audioUrl);
+      http.expectOne(audioUrl).flush(new Blob(['not audio']));
+      player.onerror?.();
+      await settle();
+
+      expect(spoken.map((u) => u.text)).toEqual(['Hola.']);
+    });
+
+    it('stops waiting for a slow voice and reads with the phone voice', () => {
+      vi.useFakeTimers();
+      try {
+        const narrator = TestBed.inject(Narrator);
+        narrator.speak('Hola.', 'es', audioUrl);
+        const request = http.expectOne(audioUrl);
+
+        vi.advanceTimersByTime(AUDIO_WAIT_MS);
+
+        expect(request.cancelled).toBe(true);
+        expect(narrator.preparing()).toBe(false);
+        expect(spoken.map((u) => u.text)).toEqual(['Hola.']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('cancels the download on Stop', () => {
       const narrator = TestBed.inject(Narrator);
       narrator.speak('Hola.', 'es', audioUrl);
@@ -240,7 +269,11 @@ describe('Narrator', () => {
 
       narrator.unlock();
 
-      expect(player.src).toMatch(/^data:audio\/wav;base64,/);
+      // "UklGR" is "RIFF" in base64. Real samples, not an empty file: Safari may ignore that.
+      expect(player.src).toMatch(/^data:audio\/wav;base64,UklGR/);
+      const wav = atob(player.src.split(',')[1]);
+      expect(wav.length).toBe(44 + 800);
+      expect(wav.charCodeAt(44)).toBe(128); // silence in 8-bit WAV
       expect(player.play).toHaveBeenCalled();
     });
   });
