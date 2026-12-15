@@ -4,6 +4,7 @@ import { LocationStatus, UserLocation } from './location/user-location';
 import { TourMap } from './map/tour-map';
 import { NearbyPlace } from './places/nearby-place';
 import { NearbyPlaces } from './places/nearby-places';
+import { AppUpdates } from './pwa/app-updates';
 import { Narrator } from './speech/narrator';
 import { PlaceStories } from './stories/place-stories';
 import { Tour } from './tour/tour';
@@ -44,6 +45,7 @@ export class App {
   protected readonly stories = inject(PlaceStories);
   protected readonly narrator = inject(Narrator);
   protected readonly tour = inject(Tour);
+  protected readonly updates = inject(AppUpdates);
   protected readonly problem = computed(() => PROBLEMS[this.location.status()] ?? null);
 
   protected readonly selectedId = signal<number | null>(null);

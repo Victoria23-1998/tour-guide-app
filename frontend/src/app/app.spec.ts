@@ -6,6 +6,7 @@ import { LocationStatus, Position, UserLocation } from './location/user-location
 import { TourMap } from './map/tour-map';
 import { NearbyPlace } from './places/nearby-place';
 import { NearbyPlaces, PlacesStatus } from './places/nearby-places';
+import { AppUpdates } from './pwa/app-updates';
 import { Narrator } from './speech/narrator';
 import { PlaceStories, StoryStatus } from './stories/place-stories';
 import { PlaceStory } from './stories/place-story';
@@ -215,6 +216,21 @@ describe('App', () => {
     const page = fixture.nativeElement as HTMLElement;
     expect(page.querySelector('[aria-label="Selected place"]')).toBeNull();
     expect(map.selectedId()).toBeNull();
+  });
+
+  it('offers a reload when a new version of the app is ready', async () => {
+    const updates = TestBed.inject(AppUpdates);
+    const reload = vi.spyOn(updates, 'reload').mockImplementation(() => {});
+    const fixture = await render('tracking', 'ready');
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.textContent).not.toContain('new version');
+
+    updates.ready.set(true);
+    await fixture.whenStable();
+    [...page.querySelectorAll('button')].find((b) => b.textContent?.includes('Reload'))!.click();
+
+    expect(page.textContent).toContain('A new version is ready');
+    expect(reload).toHaveBeenCalled();
   });
 
   describe('stories', () => {

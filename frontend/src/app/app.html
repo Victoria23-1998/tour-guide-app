@@ -26,6 +26,21 @@
         Tour on: walk near a place to hear its story
       </p>
     }
+    @if (updates.ready()) {
+      <p
+        role="status"
+        class="pointer-events-auto flex items-center gap-2 rounded-full bg-white/90 py-1 pr-1 pl-3 text-xs font-medium text-slate-700 shadow ring-1 ring-black/5 backdrop-blur-md"
+      >
+        A new version is ready
+        <button
+          type="button"
+          (click)="updates.reload()"
+          class="rounded-full bg-sky-600 px-3 py-1 font-semibold text-white transition hover:bg-sky-700"
+        >
+          Reload
+        </button>
+      </p>
+    }
   </header>
 
   <!-- Tour mode toggle: top-left, opposite the map's re-center button. Only with speech: without it the

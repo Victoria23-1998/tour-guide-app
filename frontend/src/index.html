@@ -5,10 +5,19 @@
     <title>Tour Guide</title>
     <base href="/" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="description"
+      content="An audio tour guide in your pocket: hear the stories of the places around you."
+    />
     <meta name="theme-color" content="#0284c7" />
-    <link rel="icon" type="image/x-icon" href="favicon.ico" />
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32x32.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <!-- iPhone: home screen icon and title (Safari doesn't use the manifest icons). -->
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="Tour Guide" />
   </head>
   <body>
     <app-root></app-root>
+    <noscript>Please enable JavaScript to use Tour Guide.</noscript>
   </body>
 </html>
