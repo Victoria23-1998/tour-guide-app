@@ -11,7 +11,8 @@ public class FakeWikipediaClient : IWikipediaClient
     public Exception? Error { get; init; }
     public int? LastRadius { get; private set; }
 
-    public Dictionary<int, WikipediaArticle> Articles { get; init; } = [];
+    // Keyed by (language, title), like the real lookup.
+    public Dictionary<(string Language, string Title), WikipediaArticle> Articles { get; init; } = [];
     public int ArticleCalls { get; private set; }
 
     public Task<IReadOnlyList<NearbyPlace>> GetNearbyAsync(
@@ -23,26 +24,30 @@ public class FakeWikipediaClient : IWikipediaClient
             : Task.FromException<IReadOnlyList<NearbyPlace>>(Error);
     }
 
-    public Task<WikipediaArticle?> GetArticleAsync(int pageId, CancellationToken cancellationToken = default)
+    public Task<WikipediaArticle?> GetArticleAsync(
+        string language, string title, CancellationToken cancellationToken = default)
     {
         ArticleCalls++;
         return Error is null
-            ? Task.FromResult(Articles.GetValueOrDefault(pageId))
+            ? Task.FromResult(Articles.GetValueOrDefault((language, title)))
             : Task.FromException<WikipediaArticle?>(Error);
     }
 }
 
-// Stands in for Claude, so tests never call the real AI (or pay for it).
+// Stands in for the AI, so tests never call Gemini or Claude (or use their quota).
 public class FakeStoryWriter : IStoryWriter
 {
     public Exception? Error { get; init; }
     public int Calls { get; private set; }
+    public string? LastLanguage { get; private set; }
 
-    public Task<WrittenStory> WriteAsync(WikipediaArticle article, CancellationToken cancellationToken = default)
+    public Task<WrittenStory> WriteAsync(
+        WikipediaArticle article, string language, CancellationToken cancellationToken = default)
     {
         Calls++;
+        LastLanguage = language;
         return Error is null
-            ? Task.FromResult(new WrittenStory($"Welcome to {article.Title}! {article.Extract}", "fake-model"))
+            ? Task.FromResult(new WrittenStory($"¡Bienvenido a {article.Title}! {article.Extract}", "fake-model"))
             : Task.FromException<WrittenStory>(Error);
     }
 }

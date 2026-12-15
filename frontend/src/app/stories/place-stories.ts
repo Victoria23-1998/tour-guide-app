@@ -5,7 +5,7 @@ import { PlaceStory } from './place-story';
 export type StoryStatus = 'idle' | 'loading' | 'ready' | 'error';
 
 /**
- * Loads the story of one place at a time. Stories cost money to generate (the backend caches them),
+ * Loads the story of one place at a time. Stories use the AI's daily quota (the backend caches them),
  * so a story is only requested when the user asks for it, never just because a card is open.
  */
 @Injectable({ providedIn: 'root' })

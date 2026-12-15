@@ -45,6 +45,28 @@ describe('Narrator', () => {
     expect(narrator.speaking()).toBe(false);
   });
 
+  it('reads a Spanish story with a Spanish voice', () => {
+    synthesis.getVoices = () => [
+      { name: 'Daniel', lang: 'en-GB', default: true } as SpeechSynthesisVoice,
+      { name: 'Monica', lang: 'es-ES', default: false } as SpeechSynthesisVoice,
+    ];
+    const narrator = TestBed.inject(Narrator);
+
+    narrator.speak('Hola. Bienvenido a la Puerta del Sol.', 'es');
+
+    expect(spoken[0].lang).toBe('es-ES');
+    expect(spoken[0].voice?.name).toBe('Monica');
+  });
+
+  it('still sets the language when no voice matches', () => {
+    const narrator = TestBed.inject(Narrator);
+
+    narrator.speak('Hola.', 'es');
+
+    expect(spoken[0].lang).toBe('es');
+    expect(spoken[0].voice).toBeNull();
+  });
+
   it('stops speaking', () => {
     const narrator = TestBed.inject(Narrator);
     narrator.speak('Hello there.');
@@ -127,17 +149,36 @@ describe('pickVoice', () => {
   const voice = (name: string, lang: string, isDefault = false) =>
     ({ name, lang, default: isDefault }) as SpeechSynthesisVoice;
 
-  it('prefers a natural English voice', () => {
+  it('prefers a natural voice in the language', () => {
     const voices = [
       voice('Monica', 'es-ES', true),
       voice('Alex', 'en-US'),
       voice('Aria Natural', 'en-US'),
     ];
 
-    expect(pickVoice(voices)?.name).toBe('Aria Natural');
+    expect(pickVoice(voices, 'en')?.name).toBe('Aria Natural');
   });
 
-  it('returns null without English voices', () => {
-    expect(pickVoice([voice('Monica', 'es-ES')])).toBeNull();
+  it('picks a Spanish voice for a Spanish story, the default one first', () => {
+    const voices = [
+      voice('Aria Natural', 'en-US', true),
+      voice('Paulina', 'es-MX'),
+      voice('Monica', 'es-ES', true),
+    ];
+
+    expect(pickVoice(voices, 'es')?.name).toBe('Monica');
+  });
+
+  it("understands Android's underscore in language tags", () => {
+    expect(pickVoice([voice('Google español', 'es_US')], 'es')?.name).toBe('Google español');
+  });
+
+  it('does not take a language that only starts with the same letters', () => {
+    // "est" (Estonian) is not "es".
+    expect(pickVoice([voice('Anu', 'et-EE'), voice('Mari', 'est')], 'es')).toBeNull();
+  });
+
+  it('returns null without a voice in the language', () => {
+    expect(pickVoice([voice('Monica', 'es-ES')], 'en')).toBeNull();
   });
 });

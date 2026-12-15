@@ -26,8 +26,10 @@ public class ConfigValidationTests
     }
 
     [Theory]
-    [InlineData("Wikipedia:BaseUrl", "")]
-    [InlineData("Wikipedia:BaseUrl", "not a url")]
+    [InlineData("Wikipedia:SearchLanguage", "")]
+    [InlineData("Wikipedia:SearchLanguage", "EN")]
+    [InlineData("Wikipedia:PreferredLanguage", "es.evil.example/x")]
+    [InlineData("Wikipedia:PreferredLanguage", "")]
     [InlineData("Wikipedia:UserAgent", "")]
     [InlineData("Cors:AllowedOrigins:0", "http://localhost:4200/")]
     [InlineData("Cors:AllowedOrigins:0", "http://localhost:4200/app")]
@@ -37,6 +39,10 @@ public class ConfigValidationTests
     [InlineData("ConnectionStrings:TourGuide", "")]
     [InlineData("Anthropic:Model", "")]
     [InlineData("Anthropic:TimeoutSeconds", "0")]
+    [InlineData("Ai:Provider", "OpenAI")]
+    [InlineData("Gemini:Model", "")]
+    [InlineData("Gemini:Model", "../files")]
+    [InlineData("Gemini:TimeoutSeconds", "0")]
     [InlineData("Database:TimeoutSeconds", "0")]
     public void InvalidSetting_StopsTheApp(string key, string value)
     {

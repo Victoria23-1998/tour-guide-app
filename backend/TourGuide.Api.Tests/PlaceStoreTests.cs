@@ -47,6 +47,18 @@ public sealed class PlaceStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveAsync_SavesTheLanguageOfTheTitle_AndUpdatesIt()
+    {
+        // Saved with its English title first, then /nearby finds the Spanish article.
+        await SaveAsync(new NearbyPlace(1, "Sol (Madrid)", 40.4169, -3.7035, 10, "en"));
+        await SaveAsync(new NearbyPlace(1, "Puerta del Sol", 40.4169, -3.7035, 10, "es"));
+
+        using var db = new TourGuideDbContext(options);
+        var place = Assert.Single(db.Places);
+        Assert.Equal(("Puerta del Sol", "es"), (place.Title, place.Language));
+    }
+
+    [Fact]
     public async Task SaveAsync_KeepsOneRow_WhenAPageIsRepeated()
     {
         await SaveAsync(

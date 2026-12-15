@@ -22,12 +22,13 @@ public class PlaceStore(TourGuideDbContext db) : IPlaceStore
         {
             if (!known.TryGetValue(nearby.PageId, out var place))
             {
-                place = new Place { PageId = nearby.PageId, Title = nearby.Title };
+                place = new Place { PageId = nearby.PageId, Title = nearby.Title, Language = nearby.Language };
                 db.Places.Add(place);
             }
 
             // EF Core only writes the values that changed, so an unchanged place costs no UPDATE.
             place.Title = DbText.Truncate(nearby.Title, Place.TitleMaxLength);
+            place.Language = nearby.Language;
             place.Lat = nearby.Lat;
             place.Lon = nearby.Lon;
         }

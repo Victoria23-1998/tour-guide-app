@@ -180,7 +180,7 @@ describe('App', () => {
     expect(card?.querySelector('h2')?.textContent).toContain('Puerta del Sol');
     expect(card?.textContent).toContain('330 m away');
     expect(card?.textContent).toContain('Listen');
-    // Stories cost money, so opening a card doesn't load one.
+    // Stories use the AI's daily quota, so opening a card doesn't load one.
     expect(stories.load).not.toHaveBeenCalled();
     expect(map.selectedId()).toBe(42);
 
@@ -237,8 +237,9 @@ describe('App', () => {
     const story: PlaceStory = {
       pageId: 42,
       title: 'Puerta del Sol',
-      text: 'Welcome to the Puerta del Sol, the heart of Madrid.',
-      wikipediaUrl: 'https://en.wikipedia.org/?curid=42',
+      text: 'Bienvenido a la Puerta del Sol, el corazón de Madrid.',
+      language: 'es',
+      wikipediaUrl: 'https://es.wikipedia.org/wiki/Puerta_del_Sol',
     };
 
     async function openCard() {
@@ -263,10 +264,10 @@ describe('App', () => {
 
       stories.finish(story);
       await fixture.whenStable();
-      expect(narrator.speak).toHaveBeenCalledWith(story.text);
-      expect(card().querySelector('[data-testid="story-text"]')?.textContent).toContain(
-        'heart of Madrid',
-      );
+      expect(narrator.speak).toHaveBeenCalledWith(story.text, 'es');
+      const text = card().querySelector('[data-testid="story-text"]');
+      expect(text?.textContent).toContain('corazón de Madrid');
+      expect(text?.getAttribute('lang')).toBe('es');
       expect(card().querySelector('a')?.getAttribute('href')).toBe(story.wikipediaUrl);
       expect(button('Stop')).toBeDefined();
     });

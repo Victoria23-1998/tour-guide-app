@@ -2,6 +2,7 @@ namespace TourGuide.Api.Data;
 
 // An AI-generated story about a place. There is at most one per place and language,
 // so each story is generated once and then read from the database.
+// (The free Wikipedia-text fallback is never saved, so the AI writes the story on a later request.)
 // No CreatedAt: like Place, a timestamp would show when a user was near the place.
 public class Story
 {

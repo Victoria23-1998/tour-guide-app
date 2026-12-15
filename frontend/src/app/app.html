@@ -116,8 +116,10 @@
         }
 
         @if (story(); as story) {
+          <!-- lang: screen readers pronounce a Spanish story with Spanish rules. -->
           <p
             data-testid="story-text"
+            [attr.lang]="story.language"
             class="mt-3 max-h-40 overflow-y-auto pr-1 text-sm leading-relaxed text-slate-700"
           >
             {{ story.text }}
