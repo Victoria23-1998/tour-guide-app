@@ -144,10 +144,19 @@
             (click)="stopByUser()"
             class="mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-slate-800 px-4 py-2.5 text-sm font-semibold text-white shadow transition hover:bg-slate-900 active:scale-[0.98]"
           >
-            <svg viewBox="0 0 24 24" class="size-4" fill="currentColor" aria-hidden="true">
-              <rect x="6" y="6" width="12" height="12" rx="2" />
-            </svg>
-            Stop
+            @if (narrator.preparing()) {
+              <!-- The first time a story is heard, the server needs about 10 s to record it. -->
+              <span
+                class="size-4 animate-spin rounded-full border-2 border-white border-t-transparent"
+                aria-hidden="true"
+              ></span>
+              Preparing the voice… Stop
+            } @else {
+              <svg viewBox="0 0 24 24" class="size-4" fill="currentColor" aria-hidden="true">
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+              </svg>
+              Stop
+            }
           </button>
         } @else if (storyStatus() === 'loading') {
           <button

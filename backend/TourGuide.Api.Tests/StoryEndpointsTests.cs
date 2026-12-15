@@ -45,6 +45,7 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
         Assert.Equal("Puerta del Sol", first!.Title);
         Assert.StartsWith("¡Bienvenido a Puerta del Sol!", first.Text);
         Assert.Equal("es", first.Language);
+        Assert.Equal("/api/places/101/story/audio", first.AudioUrl);
         Assert.Equal("https://es.wikipedia.org/wiki/Puerta_del_Sol", first.WikipediaUrl);
         Assert.Equal(first, second);
         Assert.Equal(1, writer.Calls);
@@ -91,7 +92,7 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
             .GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/102/story");
 
         Assert.Equal(new StoryEndpoints.StoryResponse(102, "Plaza Mayor", "Historia guardada.", "es",
-            "https://es.wikipedia.org/wiki/Plaza_Mayor"), story);
+            "https://es.wikipedia.org/wiki/Plaza_Mayor", "/api/places/102/story/audio"), story);
         Assert.Equal(0, wikipedia.ArticleCalls);
         Assert.Equal(0, writer.Calls);
     }
@@ -173,6 +174,8 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
             .GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/105/story");
 
         Assert.Equal(SpanishText, story!.Text);
+        // Not saved, so there is no audio: the phone reads it with its own voice.
+        Assert.Null(story.AudioUrl);
         Assert.Equal("es", story.Language);
         using var db = factory.CreateDbContext();
         Assert.False(db.Stories.Any(s => s.PageId == 105));

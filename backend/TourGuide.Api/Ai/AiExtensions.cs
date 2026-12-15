@@ -25,6 +25,12 @@ public static class AiExtensions
             var options = provider.GetRequiredService<IOptions<GeminiOptions>>().Value;
             client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
         });
+        // The voice always comes from Gemini (free), whichever AI writes the text.
+        services.AddHttpClient<ISpeechWriter, GeminiSpeechWriter>((provider, client) =>
+        {
+            var options = provider.GetRequiredService<IOptions<GeminiOptions>>().Value;
+            client.Timeout = TimeSpan.FromSeconds(options.SpeechTimeoutSeconds);
+        });
 
         // One Anthropic client for the whole app; it is thread-safe and reuses connections.
         // Only created when Claude is the provider.

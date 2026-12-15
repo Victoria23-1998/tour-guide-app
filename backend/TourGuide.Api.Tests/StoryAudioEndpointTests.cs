@@ -1,0 +1,121 @@
+using System.Net;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using TourGuide.Api.Ai;
+using TourGuide.Api.Data;
+
+namespace TourGuide.Api.Tests;
+
+// The database is shared by the tests in this class, so each test uses its own page ids.
+public class StoryAudioEndpointTests(TourGuideApiFactory factory) : IClassFixture<TourGuideApiFactory>
+{
+    private const string StoryText = "La Puerta del Sol es una plaza de Madrid.";
+
+    // A place with a saved AI story, as GET /story leaves it.
+    private void SeedStory(int pageId, string language = "es")
+    {
+        using var db = factory.CreateDbContext();
+        db.Places.Add(new Place { PageId = pageId, Title = "Puerta del Sol", Language = "es", Lat = 40.4, Lon = -3.7 });
+        db.Stories.Add(new Story { PageId = pageId, Language = language, Text = StoryText, Model = "m" });
+        db.SaveChanges();
+    }
+
+    [Fact]
+    public async Task Audio_IsMadeOnce_ThenServedFromTheDatabase()
+    {
+        SeedStory(201);
+        var voice = new FakeSpeechWriter();
+        var client = CreateClient(voice);
+
+        var first = await client.GetAsync("/api/places/201/story/audio");
+        var second = await client.GetAsync("/api/places/201/story/audio");
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal("audio/wav", first.Content.Headers.ContentType?.MediaType);
+        var wav = await first.Content.ReadAsByteArrayAsync();
+        Assert.Equal($"RIFF TestVoice: {StoryText}", System.Text.Encoding.UTF8.GetString(wav));
+        Assert.Equal(wav, await second.Content.ReadAsByteArrayAsync());
+        Assert.Equal(1, voice.Calls);
+
+        using var db = factory.CreateDbContext();
+        var saved = db.StoryAudios.Include(a => a.Story).Single(a => a.Story.PageId == 201);
+        Assert.Equal(("TestVoice", "fake-tts"), (saved.Voice, saved.Model));
+    }
+
+    [Fact]
+    public async Task Audio_ForAnotherVoice_IsMadeAgain()
+    {
+        SeedStory(202);
+        await CreateClient(new FakeSpeechWriter { Voice = "Charon" }).GetAsync("/api/places/202/story/audio");
+        var other = new FakeSpeechWriter { Voice = "Sulafat" };
+
+        var response = await CreateClient(other).GetAsync("/api/places/202/story/audio");
+
+        Assert.StartsWith("RIFF Sulafat", await response.Content.ReadAsStringAsync());
+        Assert.Equal(1, other.Calls);
+        using var db = factory.CreateDbContext();
+        Assert.Equal(2, db.StoryAudios.Count(a => a.Story.PageId == 202));
+    }
+
+    [Theory]
+    [InlineData(203, null)] // A place the app showed, but its story was never written (or was only the fallback).
+    [InlineData(204, "en")] // Only a story in another language.
+    [InlineData(205, "none")] // Not even a place.
+    public async Task Audio_WithoutASavedStory_IsNotFound_WithoutCallingTheVoice(int pageId, string? storyLanguage)
+    {
+        if (storyLanguage == "en")
+        {
+            SeedStory(pageId, "en");
+        }
+        else if (storyLanguage is null)
+        {
+            using var db = factory.CreateDbContext();
+            db.Places.Add(new Place { PageId = pageId, Title = "Plaza", Language = "es", Lat = 0, Lon = 0 });
+            db.SaveChanges();
+        }
+        var voice = new FakeSpeechWriter();
+
+        var response = await CreateClient(voice).GetAsync($"/api/places/{pageId}/story/audio");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(0, voice.Calls);
+    }
+
+    [Fact]
+    public async Task Audio_WhenTheVoiceFails_IsBadGateway_AndSavesNothing()
+    {
+        SeedStory(206);
+        var voice = new FakeSpeechWriter { Error = new StoryWriterException("quota") };
+
+        var response = await CreateClient(voice).GetAsync("/api/places/206/story/audio");
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        using var db = factory.CreateDbContext();
+        Assert.False(db.StoryAudios.Any(a => a.Story.PageId == 206));
+    }
+
+    [Fact]
+    public async Task Audio_WhenTheDatabaseIsDown_IsServiceUnavailable_WithoutCallingTheVoice()
+    {
+        var voice = new FakeSpeechWriter();
+        var client = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.AddSingleton<ISpeechWriter>(voice);
+            services.RemoveAll<DbContextOptions<TourGuideDbContext>>();
+            services.RemoveAll<IDbContextOptionsConfiguration<TourGuideDbContext>>();
+            services.AddDbContext<TourGuideDbContext>(options =>
+                options.UseSqlite("Data Source=Z:/no/such/folder/tourguide.db;Mode=ReadOnly"));
+        })).CreateClient();
+
+        var response = await client.GetAsync("/api/places/207/story/audio");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal(0, voice.Calls);
+    }
+
+    private HttpClient CreateClient(ISpeechWriter voice) =>
+        factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton(voice))).CreateClient();
+}

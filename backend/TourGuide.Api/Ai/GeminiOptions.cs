@@ -20,4 +20,22 @@ public class GeminiOptions
     // failure gives the user the Wikipedia text.
     [Range(5, 120)]
     public int TimeoutSeconds { get; set; } = 30;
+
+    // Text-to-speech: reads saved stories aloud (StoryAudio). Same key and same character rules as Model.
+    [Required, RegularExpression("^[a-z0-9][a-z0-9.-]*$")]
+    public string SpeechModel { get; set; } = "gemini-3.8-flash-tts";
+
+    // One of Gemini's prebuilt voices ("Charon -- Informative"). Audio is saved per voice, so a new voice
+    // gets new audio.
+    [Required, RegularExpression("^[A-Za-z]{1,50}$")]
+    public string Voice { get; set; } = "Charon";
+
+    // How the voice should sound. Sent apart from the text, so it is never read aloud.
+    [Required, MaxLength(300)]
+    public string SpeechStyle { get; set; } =
+        "calm, natural and conversational, like a local telling a friend about the place; not theatrical";
+
+    // Audio takes longer than text: about a minute of speech.
+    [Range(10, 300)]
+    public int SpeechTimeoutSeconds { get; set; } = 90;
 }

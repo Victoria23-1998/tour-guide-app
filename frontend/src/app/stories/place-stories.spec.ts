@@ -11,6 +11,7 @@ describe('PlaceStories', () => {
     text: 'Welcome to the Puerta del Sol.',
     language: 'es',
     wikipediaUrl: 'https://es.wikipedia.org/wiki/Puerta_del_Sol',
+    audioUrl: '/api/places/42/story/audio',
   };
 
   let http: HttpTestingController;

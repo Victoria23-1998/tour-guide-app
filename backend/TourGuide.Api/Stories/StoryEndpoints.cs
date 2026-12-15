@@ -10,7 +10,7 @@ using TourGuide.Api.Wikipedia;
 namespace TourGuide.Api.Stories;
 
 // Logs never name the page: a page id with a log timestamp would show where a user was and when.
-public static class StoryEndpoints
+public static partial class StoryEndpoints
 {
     // Stories use the AI's quota (free, but limited per day) or money, so each client IP gets a limited
     // number per minute.
@@ -31,12 +31,18 @@ public static class StoryEndpoints
         app.MapGet("/api/places/{pageId:int:min(1)}/story", GetStoryAsync)
             .WithName("GetPlaceStory")
             .RequireRateLimiting(RateLimitPolicy);
+        app.MapGet("/api/places/{pageId:int:min(1)}/story/audio", GetStoryAudioAsync)
+            .WithName("GetPlaceStoryAudio")
+            .RequireRateLimiting(RateLimitPolicy);
         return app;
     }
 
     // Language: the language of Text, so the phone picks a matching voice. It is the preferred language
     // (WikipediaOptions.PreferredLanguage) unless the AI failed and the place only has an article in another one.
-    public record StoryResponse(int PageId, string Title, string Text, string Language, string WikipediaUrl);
+    // AudioUrl: the story read aloud by an AI voice (GetStoryAudioAsync). Null for the Wikipedia fallback text,
+    // which isn't saved: the phone reads that one with its own voice.
+    public record StoryResponse(
+        int PageId, string Title, string Text, string Language, string WikipediaUrl, string? AudioUrl);
 
     private static async Task<IResult> GetStoryAsync(
         int pageId,
@@ -82,12 +88,12 @@ public static class StoryEndpoints
         }
 
         var articleUrl = WikipediaOptions.ArticleUrl(place.Language, place.Title);
-        StoryResponse Response(string text, string textLanguage) =>
-            new(pageId, place.Title, text, textLanguage, articleUrl);
+        StoryResponse Response(string text, string textLanguage, bool saved) =>
+            new(pageId, place.Title, text, textLanguage, articleUrl, saved ? AudioPath(pageId) : null);
 
         if (saved is not null)
         {
-            return Results.Ok(Response(saved.Text, language));
+            return Results.Ok(Response(saved.Text, language, saved: true));
         }
 
         // 2. Wikipedia article, in the language of the place's title (Spanish when it exists).
@@ -122,7 +128,7 @@ public static class StoryEndpoints
         catch (StoryWriterException)
         {
             // The writer already logged the cause.
-            return Results.Ok(Response(StoryFallback.ForSpeech(article.Extract), article.Language));
+            return Results.Ok(Response(StoryFallback.ForSpeech(article.Extract), article.Language, saved: false));
         }
 
         // 4. Save it. If saving fails, still give the user the story we have.
@@ -131,13 +137,14 @@ public static class StoryEndpoints
             using var limit = Limit(timeout, cancellationToken);
             var text = await SaveStoryAsync(db, pageId, language, written, limit.Token)
                 .WaitAsync(timeout, cancellationToken);
-            return Results.Ok(Response(text, language));
+            return Results.Ok(Response(text, language, saved: true));
         }
         catch (Exception ex) when (ex is DbException or DbUpdateException or TimeoutException or OperationCanceledException
                                    && !cancellationToken.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Could not save a story");
-            return Results.Ok(Response(written.Text, language));
+            // Not saved, so there is no story for the audio endpoint to read.
+            return Results.Ok(Response(written.Text, language, saved: false));
         }
 
         // Only places the app has shown (saved by /nearby) get a story. Otherwise anyone could

@@ -1,36 +1,98 @@
-import { DestroyRef, Injectable, inject, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { DestroyRef, Injectable, InjectionToken, inject, signal } from '@angular/core';
+import { Subscription } from 'rxjs';
 
 /** Longest piece spoken at once: Chrome stops long utterances after about 15 seconds. */
 const MAX_CHUNK_LENGTH = 200;
 
-/** Reads text aloud with the browser's text-to-speech (Web Speech API). */
+/** The one `<audio>` element that plays AI voices. A token so tests can use a fake (jsdom can't play). */
+export const AUDIO_PLAYER = new InjectionToken<HTMLAudioElement | null>('AUDIO_PLAYER', {
+  factory: () => (typeof Audio !== 'undefined' ? new Audio() : null),
+});
+
+/** A tiny silent WAV, played inside a tap so iPhone Safari lets the same element play later. */
+const SILENT_WAV =
+  'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=';
+
+/**
+ * Reads stories aloud: with the AI voice made on the server when there is one, otherwise with the
+ * browser's text-to-speech (Web Speech API).
+ */
 @Injectable({ providedIn: 'root' })
 export class Narrator {
+  private readonly http = inject(HttpClient);
+  private readonly player = inject(AUDIO_PLAYER);
+
   /** Kept from the start, so stop() on destroy still works if the global goes away (as in tests). */
   private readonly synthesis =
     typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined'
       ? { engine: speechSynthesis, Utterance: SpeechSynthesisUtterance }
       : null;
 
-  readonly supported = this.synthesis !== null;
+  readonly supported = this.synthesis !== null || this.player !== null;
+  /** True from the moment a story starts (also while its audio downloads) until it ends or stops. */
   readonly speaking = signal(false);
+  /** Waiting for the AI voice: the first time a story is heard, the server needs about 10 seconds. */
+  readonly preparing = signal(false);
 
   /** Increases on every speak/stop, so callbacks from an older story don't change `speaking`. */
   private session = 0;
+  private download: Subscription | null = null;
+  private audioUrl: string | null = null;
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.stop());
   }
 
-  /** `language` is the language of the text ("es", "en"…), so a matching voice reads it. */
-  speak(text: string, language = 'en'): void {
-    if (!this.synthesis) {
-      return;
-    }
+  /**
+   * Reads a story aloud. With `audioUrl` it plays the AI voice; without it, or if the audio fails
+   * (quota, network, a blocked autoplay), the phone's voice reads `text` in `language` ("es", "en"…).
+   */
+  speak(text: string, language = 'en', audioUrl: string | null = null): void {
     this.stop();
     const session = ++this.session;
+    const player = this.player;
+    if (!audioUrl || !player) {
+      this.speakWithPhone(text, language, session);
+      return;
+    }
+
+    const isCurrent = () => session === this.session;
+    const usePhoneVoice = () => {
+      if (isCurrent()) {
+        this.releaseAudio();
+        this.preparing.set(false);
+        this.speakWithPhone(text, language, session);
+      }
+    };
+    this.speaking.set(true);
+    this.preparing.set(true);
+    // Downloaded first (not `player.src = url`), so a failure is known before anything plays.
+    this.download = this.http.get(audioUrl, { responseType: 'blob' }).subscribe({
+      next: (blob) => {
+        if (!isCurrent()) {
+          return;
+        }
+        this.preparing.set(false);
+        this.audioUrl = URL.createObjectURL(blob);
+        player.onended = () => {
+          if (isCurrent()) {
+            this.releaseAudio();
+            this.speaking.set(false);
+          }
+        };
+        player.onerror = usePhoneVoice;
+        player.src = this.audioUrl;
+        player.play().catch(usePhoneVoice);
+      },
+      error: usePhoneVoice,
+    });
+  }
+
+  private speakWithPhone(text: string, language: string, session: number): void {
     const chunks = splitIntoChunks(text);
-    if (chunks.length === 0) {
+    if (!this.synthesis || chunks.length === 0) {
+      this.speaking.set(false);
       return;
     }
 
@@ -67,19 +129,33 @@ export class Narrator {
   }
 
   stop(): void {
-    if (!this.synthesis) {
-      return;
-    }
     this.session++;
-    this.synthesis.engine.cancel();
+    this.download?.unsubscribe();
+    this.download = null;
+    this.player?.pause();
+    this.releaseAudio();
+    this.synthesis?.engine.cancel();
     this.speaking.set(false);
+    this.preparing.set(false);
+  }
+
+  private releaseAudio(): void {
+    if (this.audioUrl) {
+      this.player?.pause();
+      URL.revokeObjectURL(this.audioUrl);
+      this.audioUrl = null;
+    }
   }
 
   /**
-   * Call from a tap. iPhone Safari only lets a page speak later (e.g. when tour mode opens a place)
-   * if speech was started once inside a user gesture.
+   * Call from a tap. iPhone Safari only lets a page play audio or speak later (e.g. when tour mode
+   * opens a place) if it was started once inside a user gesture.
    */
   unlock(): void {
+    if (this.player && !this.speaking()) {
+      this.player.src = SILENT_WAV;
+      this.player.play().catch(() => {});
+    }
     if (this.synthesis && !this.speaking()) {
       // A silent space: Safari may not count an empty utterance as speech.
       const silent = new this.synthesis.Utterance(' ');

@@ -10,4 +10,9 @@ export interface PlaceStory {
    */
   language: string;
   wikipediaUrl: string;
+  /**
+   * The story read aloud by an AI voice (WAV), made on the server. Null for the Wikipedia fallback text,
+   * which the phone reads with its own voice.
+   */
+  audioUrl: string | null;
 }

@@ -68,6 +68,7 @@ describe('App', () => {
     return {
       supported: true,
       speaking,
+      preparing: signal(false),
       speak: vi.fn(() => speaking.set(true)),
       stop: vi.fn(() => speaking.set(false)),
       unlock: vi.fn(),
@@ -240,6 +241,7 @@ describe('App', () => {
       text: 'Bienvenido a la Puerta del Sol, el corazón de Madrid.',
       language: 'es',
       wikipediaUrl: 'https://es.wikipedia.org/wiki/Puerta_del_Sol',
+      audioUrl: '/api/places/42/story/audio',
     };
 
     async function openCard() {
@@ -264,7 +266,7 @@ describe('App', () => {
 
       stories.finish(story);
       await fixture.whenStable();
-      expect(narrator.speak).toHaveBeenCalledWith(story.text, 'es');
+      expect(narrator.speak).toHaveBeenCalledWith(story.text, 'es', story.audioUrl);
       const text = card().querySelector('[data-testid="story-text"]');
       expect(text?.textContent).toContain('corazón de Madrid');
       expect(text?.getAttribute('lang')).toBe('es');
