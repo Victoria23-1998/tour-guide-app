@@ -190,6 +190,33 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
     }
 
     [Fact]
+    public async Task Story_ReturnsServiceUnavailable_WhenTheDatabaseIsFrozen()
+    {
+        var writer = new FakeStoryWriter();
+        var client = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Database:TimeoutSeconds", "1");
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<IWikipediaClient>(new FakeWikipediaClient());
+                services.AddSingleton<IStoryWriter>(writer);
+                services.RemoveAll<DbContextOptions<TourGuideDbContext>>();
+                services.RemoveAll<IDbContextOptionsConfiguration<TourGuideDbContext>>();
+                services.AddDbContext<TourGuideDbContext>(options => options
+                    .UseSqlite("Data Source=:memory:")
+                    .AddInterceptors(new FrozenDatabase()));
+            });
+        }).CreateClient();
+
+        var started = DateTime.UtcNow;
+        var response = await client.GetAsync("/api/places/111/story");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.InRange(DateTime.UtcNow - started, TimeSpan.Zero, TimeSpan.FromSeconds(5));
+        Assert.Equal(0, writer.Calls);
+    }
+
+    [Fact]
     public async Task Story_IsRateLimited()
     {
         // A fresh host, so other tests' requests don't count against this limit.
@@ -224,5 +251,20 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
             db.SaveChanges();
             return Task.FromResult(new WrittenStory("Our story.", "fake-model"));
         }
+    }
+}
+
+// Like a frozen MySQL: every query waits and never answers (long enough to outlast the test).
+internal class FrozenDatabase : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+{
+    public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>>
+        ReaderExecutingAsync(
+            System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result,
+            CancellationToken cancellationToken = default)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+        return result;
     }
 }

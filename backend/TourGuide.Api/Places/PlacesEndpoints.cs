@@ -1,7 +1,5 @@
-using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
-using Microsoft.EntityFrameworkCore;
 using TourGuide.Api.Wikipedia;
 
 namespace TourGuide.Api.Places;
@@ -11,6 +9,9 @@ public static class PlacesEndpoints
     public const int DefaultRadiusMeters = 1000;
     public const int MinRadiusMeters = 10;
     public const int MaxRadiusMeters = 10000; // Wikipedia geosearch limit
+
+    // How long /nearby waits for its places to be saved before it answers anyway.
+    public static readonly TimeSpan SaveWait = TimeSpan.FromSeconds(2);
 
     public static IEndpointRouteBuilder MapPlacesEndpoints(this IEndpointRouteBuilder app)
     {
@@ -28,7 +29,7 @@ public static class PlacesEndpoints
         string? lon,
         string? radius,
         IWikipediaClient wikipedia,
-        IPlaceStore placeStore,
+        IPlaceSaveQueue saveQueue,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -57,18 +58,16 @@ public static class PlacesEndpoints
                 detail: "Could not get nearby places right now. Please try again later.");
         }
 
-        // Saving is best effort: the user still gets the places if the database is down,
-        // or if a parallel request inserted the same place first. Only database errors are caught;
-        // a bug in our code (e.g. a query EF can't translate) must fail loudly, not hide as a warning.
+        // Saved in the background (best effort). We wait briefly for the save, because the story endpoint
+        // only accepts saved places, and tour mode asks for a story as soon as these places arrive.
+        // A frozen database delays the map by at most SaveWait instead of blocking it.
         try
         {
-            await placeStore.SaveAsync(places, cancellationToken);
+            await saveQueue.Enqueue(places).WaitAsync(SaveWait, cancellationToken);
         }
-        catch (Exception ex) when (ex is DbException or DbUpdateException
-                                   && !cancellationToken.IsCancellationRequested)
+        catch (TimeoutException)
         {
-            // Don't log lat/lon here either.
-            logger.LogWarning(ex, "Could not save {Count} nearby places", places.Count);
+            // The save goes on in the background.
         }
 
         return Results.Ok(places);
