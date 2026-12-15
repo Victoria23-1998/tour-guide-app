@@ -131,8 +131,9 @@ function splitLong(sentence: string, maxLength: number): string[] {
 }
 
 /**
- * Picks a voice for `language` ("es" matches "es-ES", "es-MX" and Android's "es_US"), preferring a
- * natural-sounding one, then the device's default.
+ * Picks a voice for `language` ("es" matches "es-ES", "es-MX" and Android's "es_US"), preferring the
+ * best quality the phone has (a downloaded premium or enhanced voice), then Google's voices, then the
+ * device's default.
  */
 export function pickVoice(
   voices: SpeechSynthesisVoice[],
@@ -143,10 +144,15 @@ export function pickVoice(
     const lang = voice.lang.toLowerCase().replace('_', '-');
     return lang === wanted || lang.startsWith(`${wanted}-`);
   });
-  return (
-    matching.find((voice) => /natural|neural|premium|enhanced/i.test(voice.name)) ??
-    matching.find((voice) => voice.default) ??
-    matching[0] ??
-    null
-  );
+  // Best first. Safari often gives the basic and the premium voice the same name ("Mónica"): the quality is
+  // only in voiceURI ("com.apple.voice.premium.es-ES.Monica"), so both are checked.
+  const quality = (voice: SpeechSynthesisVoice) => `${voice.name} ${voice.voiceURI ?? ''}`;
+  const ranks = [/premium/i, /enhanced|mejorada/i, /natural|neural/i, /google/i];
+  for (const rank of ranks) {
+    const found = matching.find((voice) => rank.test(quality(voice)));
+    if (found) {
+      return found;
+    }
+  }
+  return matching.find((voice) => voice.default) ?? matching[0] ?? null;
 }
