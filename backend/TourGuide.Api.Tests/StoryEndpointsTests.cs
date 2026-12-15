@@ -283,7 +283,7 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
     }
 
     [Fact]
-    public async Task Story_FromAnOlderPrompt_IsWrittenAgain_InPlace_AndItsAudioIsDeleted()
+    public async Task Story_FromAnOlderPrompt_IsReplaced_AndItsAudioIsDeleted()
     {
         SeedPlace(116);
         int storyId;
@@ -305,10 +305,66 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
         Assert.Equal(1, writer.Calls);
         using var check = factory.CreateDbContext();
         var saved = check.Stories.Single(s => s.PageId == 116);
-        Assert.Equal((storyId, StoryPrompt.Version, "fake-model"), (saved.Id, saved.PromptVersion, saved.Model));
+        Assert.Equal((StoryPrompt.Version, "fake-model"), (saved.PromptVersion, saved.Model));
+        // A new id: a recording of the old text that finishes late has no story to be saved for.
+        Assert.NotEqual(storyId, saved.Id);
         Assert.StartsWith("¡Bienvenido", saved.Text);
         // The recording read the old text: it's recorded again on the next Listen.
         Assert.False(check.StoryAudios.Any(a => a.StoryId == storyId));
+    }
+
+    [Fact]
+    public async Task Story_FromAnOlderPrompt_IsStillServed_WhenWikipediaFails()
+    {
+        SeedPlace(118);
+        using (var db = factory.CreateDbContext())
+        {
+            db.Stories.Add(new Story { PageId = 118, Language = "es", Text = "Historia antigua.", Model = "m" });
+            db.SaveChanges();
+        }
+        var wikipedia = new FakeWikipediaClient { Error = new HttpRequestException("down") };
+
+        var story = await CreateClient(wikipedia, new FakeStoryWriter())
+            .GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/118/story");
+
+        Assert.Equal("Historia antigua.", story!.Text);
+    }
+
+    [Fact]
+    public async Task Story_FromAnOlderPrompt_RewrittenByAParallelRequest_IsReturnedInsteadOfOurs()
+    {
+        SeedPlace(119);
+        using (var db = factory.CreateDbContext())
+        {
+            db.Stories.Add(new Story { PageId = 119, Language = "es", Text = "Historia antigua.", Model = "m" });
+            db.SaveChanges();
+        }
+        // While "we" wait for the AI, another request replaces the old story with a current one.
+        var writer = new RacingRewriter(factory, 119);
+
+        var story = await CreateClient(SpanishArticle(), writer)
+            .GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/119/story");
+
+        Assert.Equal("La reescritura de la otra petición.", story!.Text);
+        using var check = factory.CreateDbContext();
+        Assert.Equal("La reescritura de la otra petición.", check.Stories.Single(s => s.PageId == 119).Text);
+    }
+
+    private class RacingRewriter(TourGuideApiFactory factory, int pageId) : IStoryWriter
+    {
+        public Task<WrittenStory> WriteAsync(
+            WikipediaArticle article, string language, CancellationToken cancellationToken = default)
+        {
+            using var db = factory.CreateDbContext();
+            db.Stories.RemoveRange(db.Stories.Where(s => s.PageId == pageId));
+            db.Stories.Add(new Story
+            {
+                PageId = pageId, Language = language, Text = "La reescritura de la otra petición.", Model = "other",
+                PromptVersion = StoryPrompt.Version,
+            });
+            db.SaveChanges();
+            return Task.FromResult(new WrittenStory("Nuestra reescritura.", "fake-model"));
+        }
     }
 
     [Fact]
@@ -373,6 +429,18 @@ internal class FrozenDatabase : Microsoft.EntityFrameworkCore.Diagnostics.DbComm
             System.Data.Common.DbCommand command,
             Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
             Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result,
+            CancellationToken cancellationToken = default)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+        return result;
+    }
+
+    // Deletes and updates (ExecuteDelete, ExecuteUpdate) freeze too.
+    public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>>
+        NonQueryExecutingAsync(
+            System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
             CancellationToken cancellationToken = default)
     {
         await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);

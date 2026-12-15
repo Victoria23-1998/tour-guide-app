@@ -115,15 +115,20 @@ public static partial class StoryEndpoints
                                    && !cancellationToken.IsCancellationRequested)
         {
             logger.LogError(ex, "Could not get a Wikipedia article");
-            return Results.Problem(
-                statusCode: StatusCodes.Status502BadGateway,
-                title: "Wikipedia is not available",
-                detail: "Could not get this place's story right now. Please try again later.");
+            // A story from an older prompt can't be rewritten now, but it can still be told.
+            return saved is not null
+                ? Results.Ok(Response(saved.Text, language, saved: true))
+                : Results.Problem(
+                    statusCode: StatusCodes.Status502BadGateway,
+                    title: "Wikipedia is not available",
+                    detail: "Could not get this place's story right now. Please try again later.");
         }
 
         if (article is null)
         {
-            return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Place not found");
+            return saved is not null
+                ? Results.Ok(Response(saved.Text, language, saved: true))
+                : Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Place not found");
         }
 
         // 3. Ask the AI. If it can't write the story, the user hears the Wikipedia intro instead (free).
@@ -194,21 +199,26 @@ public static partial class StoryEndpoints
 
         if (olderStoryId is { } id)
         {
-            // One transaction: the recordings of the old text go with it, so the new text is recorded again.
-            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-            await db.StoryAudios.Where(audio => audio.StoryId == id).ExecuteDeleteAsync(cancellationToken);
-            var updated = await db.Stories
-                .Where(story => story.Id == id)
-                .ExecuteUpdateAsync(set => set
-                    .SetProperty(story => story.Text, written.Text)
-                    .SetProperty(story => story.Model, model)
-                    .SetProperty(story => story.PromptVersion, StoryPrompt.Version), cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            if (updated == 1)
+            // The old story and its recordings are deleted, and ours is added with a new id. So a recording of the
+            // old text that finishes later can't be saved for the new text: its story id no longer exists.
+            // Deleted only if it is still old, so of two parallel rewrites, only the first one replaces it.
+            int deleted;
+            await using (var transaction = await db.Database.BeginTransactionAsync(cancellationToken))
             {
-                return written.Text;
+                await db.StoryAudios.Where(audio => audio.StoryId == id).ExecuteDeleteAsync(cancellationToken);
+                deleted = await db.Stories
+                    .Where(story => story.Id == id && story.PromptVersion < StoryPrompt.Version)
+                    .ExecuteDeleteAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
             }
-            // The old story was deleted meanwhile: add ours as a new one.
+
+            if (deleted == 0
+                && await FindStoryAsync(db, pageId, language, cancellationToken) is { } current
+                && current.PromptVersion >= StoryPrompt.Version)
+            {
+                // A parallel request rewrote it first: return its story, like a parallel insert below.
+                return current.Text;
+            }
         }
 
         db.Stories.Add(new Story
