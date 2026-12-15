@@ -23,6 +23,11 @@ namespace TourGuide.Api.Data.Migrations
                     b.Property<int>("PageId")
                         .HasColumnType("int");
 
+                    b.Property<string>("Language")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
                     b.Property<double>("Lat")
                         .HasColumnType("double");
 

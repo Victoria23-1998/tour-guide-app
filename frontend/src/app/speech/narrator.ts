@@ -22,7 +22,8 @@ export class Narrator {
     inject(DestroyRef).onDestroy(() => this.stop());
   }
 
-  speak(text: string): void {
+  /** `language` is the language of the text ("es", "en"…), so a matching voice reads it. */
+  speak(text: string, language = 'en'): void {
     if (!this.synthesis) {
       return;
     }
@@ -34,7 +35,7 @@ export class Narrator {
     }
 
     const { engine, Utterance } = this.synthesis;
-    const voice = pickVoice(engine.getVoices());
+    const voice = pickVoice(engine.getVoices(), language);
     const finish = () => {
       if (session === this.session) {
         this.speaking.set(false);
@@ -50,7 +51,10 @@ export class Narrator {
     this.speaking.set(true);
     chunks.forEach((chunk, index) => {
       const utterance = new Utterance(chunk);
-      utterance.lang = voice?.lang ?? 'en-US';
+      // Without a matching voice (or before the browser has loaded its voices), the language still
+      // lets the browser choose a voice that can read the text.
+      // Android writes "es_US"; utterance.lang must be a standard tag ("es-US").
+      utterance.lang = voice?.lang.replace('_', '-') ?? language;
       if (voice) {
         utterance.voice = voice;
       }
@@ -126,13 +130,23 @@ function splitLong(sentence: string, maxLength: number): string[] {
   return pieces;
 }
 
-/** Prefers a natural-sounding English voice when the browser offers several. */
-export function pickVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
-  const english = voices.filter((voice) => voice.lang.toLowerCase().startsWith('en'));
+/**
+ * Picks a voice for `language` ("es" matches "es-ES", "es-MX" and Android's "es_US"), preferring a
+ * natural-sounding one, then the device's default.
+ */
+export function pickVoice(
+  voices: SpeechSynthesisVoice[],
+  language: string,
+): SpeechSynthesisVoice | null {
+  const wanted = language.toLowerCase();
+  const matching = voices.filter((voice) => {
+    const lang = voice.lang.toLowerCase().replace('_', '-');
+    return lang === wanted || lang.startsWith(`${wanted}-`);
+  });
   return (
-    english.find((voice) => /natural|neural|premium|enhanced/i.test(voice.name)) ??
-    english.find((voice) => voice.default) ??
-    english[0] ??
+    matching.find((voice) => /natural|neural|premium|enhanced/i.test(voice.name)) ??
+    matching.find((voice) => voice.default) ??
+    matching[0] ??
     null
   );
 }

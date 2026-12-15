@@ -83,7 +83,7 @@ export class App {
           // On an error, stop waiting too, or the tour would stay "busy" forever.
           this.playWhenReady.set(false);
           if (story) {
-            this.narrator.speak(story.text);
+            this.narrator.speak(story.text, story.language);
           }
         });
       }

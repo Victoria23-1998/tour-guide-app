@@ -12,10 +12,8 @@ namespace TourGuide.Api.Stories;
 // Logs never name the page: a page id with a log timestamp would show where a user was and when.
 public static class StoryEndpoints
 {
-    // The MVP is English only (see README "Out of scope").
-    public const string Language = "en";
-
-    // Stories cost money, so each client IP gets a limited number per minute.
+    // Stories use the AI's quota (free, but limited per day) or money, so each client IP gets a limited
+    // number per minute.
     public const string RateLimitPolicy = "stories";
     public const int RequestsPerMinute = 20;
 
@@ -36,7 +34,9 @@ public static class StoryEndpoints
         return app;
     }
 
-    public record StoryResponse(int PageId, string Title, string Text, string WikipediaUrl);
+    // Language: the language of Text, so the phone picks a matching voice. It is the preferred language
+    // (WikipediaOptions.PreferredLanguage) unless the AI failed and the place only has an article in another one.
+    public record StoryResponse(int PageId, string Title, string Text, string Language, string WikipediaUrl);
 
     private static async Task<IResult> GetStoryAsync(
         int pageId,
@@ -49,7 +49,8 @@ public static class StoryEndpoints
         CancellationToken cancellationToken)
     {
         var logger = loggerFactory.CreateLogger(typeof(StoryEndpoints));
-        var articleUrl = ArticleUrl(wikipediaOptions.Value.BaseUrl, pageId);
+        // Stories are written in the preferred language, whatever the language of the article.
+        var language = wikipediaOptions.Value.PreferredLanguage;
         // A frozen database accepts connections but never answers. Each database step gets a token that
         // cancels after the timeout (so the driver can cancel the command), and WaitAsync with the same
         // timeout, so we stop waiting even if the driver ignores the token.
@@ -57,7 +58,7 @@ public static class StoryEndpoints
         var timeout = databaseSettings.Value.Timeout;
 
         // 1. Cache first: each story is generated once. If the database is down we stop here,
-        // because a story we can't save would be paid for again on every request.
+        // because a story we can't save would use the AI again on every request.
         Place? place;
         Story? saved;
         try
@@ -80,16 +81,20 @@ public static class StoryEndpoints
             return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Place not found");
         }
 
+        var articleUrl = WikipediaOptions.ArticleUrl(place.Language, place.Title);
+        StoryResponse Response(string text, string textLanguage) =>
+            new(pageId, place.Title, text, textLanguage, articleUrl);
+
         if (saved is not null)
         {
-            return Results.Ok(new StoryResponse(pageId, place.Title, saved.Text, articleUrl));
+            return Results.Ok(Response(saved.Text, language));
         }
 
-        // 2. Wikipedia article.
+        // 2. Wikipedia article, in the language of the place's title (Spanish when it exists).
         WikipediaArticle? article;
         try
         {
-            article = await wikipedia.GetArticleAsync(pageId, cancellationToken);
+            article = await wikipedia.GetArticleAsync(place.Language, place.Title, cancellationToken);
         }
         // TaskCanceledException is the HttpClient timeout, unless the caller cancelled the request.
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException
@@ -107,41 +112,40 @@ public static class StoryEndpoints
             return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Place not found");
         }
 
-        // 3. Ask the AI.
+        // 3. Ask the AI. If it can't write the story, the user hears the Wikipedia intro instead (free).
+        // It isn't saved, so a later request gets the AI's story once the AI works again.
         WrittenStory written;
         try
         {
-            written = await storyWriter.WriteAsync(article, cancellationToken);
+            written = await storyWriter.WriteAsync(article, language, cancellationToken);
         }
         catch (StoryWriterException)
         {
             // The writer already logged the cause.
-            return Results.Problem(
-                statusCode: StatusCodes.Status502BadGateway,
-                title: "The story could not be written",
-                detail: "Please try again in a moment.");
+            return Results.Ok(Response(StoryFallback.ForSpeech(article.Extract), article.Language));
         }
 
-        // 4. Save it. If saving fails, still give the user the story we paid for.
+        // 4. Save it. If saving fails, still give the user the story we have.
         try
         {
             using var limit = Limit(timeout, cancellationToken);
-            var text = await SaveStoryAsync(db, pageId, written, limit.Token).WaitAsync(timeout, cancellationToken);
-            return Results.Ok(new StoryResponse(pageId, place.Title, text, articleUrl));
+            var text = await SaveStoryAsync(db, pageId, language, written, limit.Token)
+                .WaitAsync(timeout, cancellationToken);
+            return Results.Ok(Response(text, language));
         }
         catch (Exception ex) when (ex is DbException or DbUpdateException or TimeoutException or OperationCanceledException
                                    && !cancellationToken.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Could not save a story");
-            return Results.Ok(new StoryResponse(pageId, place.Title, written.Text, articleUrl));
+            return Results.Ok(Response(written.Text, language));
         }
 
         // Only places the app has shown (saved by /nearby) get a story. Otherwise anyone could
-        // spend our AI budget by asking for stories of random Wikipedia page ids.
+        // use up our AI quota by asking for stories of random Wikipedia page ids.
         async Task<(Place?, Story?)> ReadAsync(CancellationToken token)
         {
             var known = await db.Places.AsNoTracking().FirstOrDefaultAsync(p => p.PageId == pageId, token);
-            return (known, known is null ? null : await FindStoryAsync(db, pageId, token));
+            return (known, known is null ? null : await FindStoryAsync(db, pageId, language, token));
         }
     }
 
@@ -153,19 +157,20 @@ public static class StoryEndpoints
         return limit;
     }
 
-    private static Task<Story?> FindStoryAsync(TourGuideDbContext db, int pageId, CancellationToken cancellationToken) =>
+    private static Task<Story?> FindStoryAsync(
+        TourGuideDbContext db, int pageId, string language, CancellationToken cancellationToken) =>
         db.Stories
             .AsNoTracking()
-            .FirstOrDefaultAsync(story => story.PageId == pageId && story.Language == Language, cancellationToken);
+            .FirstOrDefaultAsync(story => story.PageId == pageId && story.Language == language, cancellationToken);
 
     // Returns the saved text: ours, or the one a parallel request saved first.
     private static async Task<string> SaveStoryAsync(
-        TourGuideDbContext db, int pageId, WrittenStory written, CancellationToken cancellationToken)
+        TourGuideDbContext db, int pageId, string language, WrittenStory written, CancellationToken cancellationToken)
     {
         db.Stories.Add(new Story
         {
             PageId = pageId,
-            Language = Language,
+            Language = language,
             Text = written.Text,
             Model = DbText.Truncate(written.Model, Story.ModelMaxLength),
         });
@@ -179,18 +184,11 @@ public static class StoryEndpoints
         {
             // The unique index on (PageId, Language): a parallel request saved its story first.
             db.ChangeTracker.Clear();
-            if (await FindStoryAsync(db, pageId, cancellationToken) is { } existing)
+            if (await FindStoryAsync(db, pageId, language, cancellationToken) is { } existing)
             {
                 return existing.Text;
             }
             throw;
         }
-    }
-
-    // Built from the configured Wikipedia host, so it matches the language the page ids come from.
-    private static string ArticleUrl(string apiBaseUrl, int pageId)
-    {
-        var api = new Uri(apiBaseUrl);
-        return $"{api.Scheme}://{api.Authority}/?curid={pageId}";
     }
 }

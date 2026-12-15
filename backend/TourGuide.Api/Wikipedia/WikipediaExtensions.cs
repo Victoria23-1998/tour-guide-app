@@ -15,7 +15,7 @@ public static class WikipediaExtensions
         services.AddHttpClient<IWikipediaClient, WikipediaClient>((provider, client) =>
         {
             var options = provider.GetRequiredService<IOptions<WikipediaOptions>>().Value;
-            client.BaseAddress = new Uri(options.BaseUrl);
+            // No BaseAddress: requests go to the Wikipedia of each language (WikipediaOptions.ApiUrl).
             client.DefaultRequestHeaders.UserAgent.ParseAdd(options.UserAgent);
             client.Timeout = TimeSpan.FromSeconds(10);
         });

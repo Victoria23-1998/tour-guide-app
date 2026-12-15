@@ -14,6 +14,7 @@ public class TourGuideDbContext(DbContextOptions<TourGuideDbContext> options) : 
             place.HasKey(p => p.PageId);
             place.Property(p => p.PageId).ValueGeneratedNever();
             place.Property(p => p.Title).HasMaxLength(Place.TitleMaxLength);
+            place.Property(p => p.Language).HasMaxLength(Story.LanguageMaxLength);
         });
 
         modelBuilder.Entity<Story>(story =>

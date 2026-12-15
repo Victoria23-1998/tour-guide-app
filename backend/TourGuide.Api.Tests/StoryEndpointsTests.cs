@@ -12,24 +12,30 @@ using TourGuide.Api.Wikipedia;
 namespace TourGuide.Api.Tests;
 
 // The database is shared by the tests in this class, so each test uses its own page ids.
+// The preferred language is "es" (appsettings.json), so stories are written and cached in Spanish.
 public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<TourGuideApiFactory>
 {
-    private static WikipediaArticle Article(int pageId, string title = "Puerta del Sol") =>
-        new(pageId, title, "The Puerta del Sol is a public square in Madrid.", 40.4169, -3.7035);
+    private const string SpanishText = "La Puerta del Sol es una plaza de Madrid.";
+    private const string EnglishText = "The Tower of London is a historic castle.";
 
-    // A place the app has shown: /nearby saved it.
-    private void SeedPlace(int pageId, string title = "Puerta del Sol")
+    private static FakeWikipediaClient SpanishArticle(string title = "Puerta del Sol") => new()
+    {
+        Articles = { [("es", title)] = new WikipediaArticle("es", title, SpanishText, 40.4169, -3.7035) },
+    };
+
+    // A place the app has shown: /nearby saved it, with its title in the language of its article.
+    private void SeedPlace(int pageId, string title = "Puerta del Sol", string language = "es")
     {
         using var db = factory.CreateDbContext();
-        db.Places.Add(new Place { PageId = pageId, Title = title, Lat = 40.4169, Lon = -3.7035 });
+        db.Places.Add(new Place { PageId = pageId, Title = title, Language = language, Lat = 40.4169, Lon = -3.7035 });
         db.SaveChanges();
     }
 
     [Fact]
-    public async Task Story_IsGeneratedOnce_ThenServedFromTheDatabase()
+    public async Task Story_IsGeneratedOnce_InSpanish_ThenServedFromTheDatabase()
     {
         SeedPlace(101);
-        var wikipedia = new FakeWikipediaClient { Articles = { [101] = Article(101) } };
+        var wikipedia = SpanishArticle();
         var writer = new FakeStoryWriter();
         var client = CreateClient(wikipedia, writer);
 
@@ -37,16 +43,36 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
         var second = await client.GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/101/story");
 
         Assert.Equal("Puerta del Sol", first!.Title);
-        Assert.StartsWith("Welcome to Puerta del Sol!", first.Text);
-        Assert.Equal("https://en.wikipedia.org/?curid=101", first.WikipediaUrl);
+        Assert.StartsWith("¡Bienvenido a Puerta del Sol!", first.Text);
+        Assert.Equal("es", first.Language);
+        Assert.Equal("https://es.wikipedia.org/wiki/Puerta_del_Sol", first.WikipediaUrl);
         Assert.Equal(first, second);
         Assert.Equal(1, writer.Calls);
+        Assert.Equal("es", writer.LastLanguage);
         Assert.Equal(1, wikipedia.ArticleCalls);
 
         using var db = factory.CreateDbContext();
         var story = db.Stories.Single(s => s.PageId == 101);
-        Assert.Equal("en", story.Language);
+        Assert.Equal("es", story.Language);
         Assert.Equal("fake-model", story.Model);
+    }
+
+    [Fact]
+    public async Task Story_ForAnEnglishOnlyPlace_IsWrittenInSpanish_FromTheEnglishArticle()
+    {
+        SeedPlace(112, "Tower of London", "en");
+        var wikipedia = new FakeWikipediaClient
+        {
+            Articles = { [("en", "Tower of London")] = new WikipediaArticle("en", "Tower of London", EnglishText, null, null) },
+        };
+        var writer = new FakeStoryWriter();
+
+        var story = await CreateClient(wikipedia, writer)
+            .GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/112/story");
+
+        Assert.Equal("es", writer.LastLanguage);
+        Assert.Equal("es", story!.Language);
+        Assert.Equal("https://en.wikipedia.org/wiki/Tower_of_London", story.WikipediaUrl);
     }
 
     [Fact]
@@ -55,7 +81,7 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
         SeedPlace(102, "Plaza Mayor");
         using (var db = factory.CreateDbContext())
         {
-            db.Stories.Add(new Story { PageId = 102, Language = "en", Text = "Saved story.", Model = "m" });
+            db.Stories.Add(new Story { PageId = 102, Language = "es", Text = "Historia guardada.", Model = "m" });
             db.SaveChanges();
         }
         var wikipedia = new FakeWikipediaClient();
@@ -64,17 +90,36 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
         var story = await CreateClient(wikipedia, writer)
             .GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/102/story");
 
-        Assert.Equal(new StoryEndpoints.StoryResponse(102, "Plaza Mayor", "Saved story.",
-            "https://en.wikipedia.org/?curid=102"), story);
+        Assert.Equal(new StoryEndpoints.StoryResponse(102, "Plaza Mayor", "Historia guardada.", "es",
+            "https://es.wikipedia.org/wiki/Plaza_Mayor"), story);
         Assert.Equal(0, wikipedia.ArticleCalls);
         Assert.Equal(0, writer.Calls);
+    }
+
+    [Fact]
+    public async Task Story_SavedInAnotherLanguage_IsNotUsed()
+    {
+        // An English story from before the switch to Spanish: a Spanish one is written instead.
+        SeedPlace(113);
+        using (var db = factory.CreateDbContext())
+        {
+            db.Stories.Add(new Story { PageId = 113, Language = "en", Text = "Old English story.", Model = "m" });
+            db.SaveChanges();
+        }
+        var writer = new FakeStoryWriter();
+
+        var story = await CreateClient(SpanishArticle(), writer)
+            .GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/113/story");
+
+        Assert.StartsWith("¡Bienvenido", story!.Text);
+        Assert.Equal(1, writer.Calls);
     }
 
     [Fact]
     public async Task Story_ForAPlaceTheAppNeverShowed_IsNotFound_WithoutCallingWikipediaOrTheAi()
     {
         // The article exists, but /nearby never returned this place, so it's not in the database.
-        var wikipedia = new FakeWikipediaClient { Articles = { [103] = Article(103) } };
+        var wikipedia = SpanishArticle();
         var writer = new FakeStoryWriter();
 
         var response = await CreateClient(wikipedia, writer).GetAsync("/api/places/103/story");
@@ -119,53 +164,51 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
     }
 
     [Fact]
-    public async Task Story_ReturnsBadGateway_WhenTheAiFails_AndSavesNothing()
+    public async Task Story_WhenTheAiFails_IsTheWikipediaText_AndIsNotSaved()
     {
         SeedPlace(105);
-        var wikipedia = new FakeWikipediaClient { Articles = { [105] = Article(105) } };
-        var writer = new FakeStoryWriter { Error = new StoryWriterException("down") };
+        var writer = new FakeStoryWriter { Error = new StoryWriterException("no key") };
 
-        var response = await CreateClient(wikipedia, writer).GetAsync("/api/places/105/story");
+        var story = await CreateClient(SpanishArticle(), writer)
+            .GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/105/story");
 
-        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Equal(SpanishText, story!.Text);
+        Assert.Equal("es", story.Language);
         using var db = factory.CreateDbContext();
         Assert.False(db.Stories.Any(s => s.PageId == 105));
+    }
+
+    [Fact]
+    public async Task Story_WhenTheAiFails_ForAnEnglishOnlyPlace_IsTheEnglishText_InEnglish()
+    {
+        // The phone reads it with an English voice: a Spanish voice reading English is hard to understand.
+        SeedPlace(114, "Tower of London", "en");
+        var wikipedia = new FakeWikipediaClient
+        {
+            Articles = { [("en", "Tower of London")] = new WikipediaArticle("en", "Tower of London", EnglishText, null, null) },
+        };
+        var writer = new FakeStoryWriter { Error = new StoryWriterException("quota") };
+
+        var story = await CreateClient(wikipedia, writer)
+            .GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/114/story");
+
+        Assert.Equal(EnglishText, story!.Text);
+        Assert.Equal("en", story.Language);
     }
 
     [Fact]
     public async Task Story_SavedByAParallelRequest_IsReturnedInsteadOfOurs()
     {
         SeedPlace(106);
-        var wikipedia = new FakeWikipediaClient { Articles = { [106] = Article(106) } };
         // While "we" wait for the AI, another request saves its story for the same place.
-        var writer = new RacingStoryWriter(factory);
+        var writer = new RacingStoryWriter(factory, 106);
 
-        var story = await CreateClient(wikipedia, writer)
+        var story = await CreateClient(SpanishArticle(), writer)
             .GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/106/story");
 
-        Assert.Equal("The other request's story.", story!.Text);
+        Assert.Equal("La historia de la otra petición.", story!.Text);
         using var db = factory.CreateDbContext();
         Assert.Single(db.Stories, s => s.PageId == 106);
-    }
-
-    [Fact]
-    public async Task Story_UsesTheConfiguredWikipediaHost_ForTheLink()
-    {
-        SeedPlace(107);
-        var wikipedia = new FakeWikipediaClient { Articles = { [107] = Article(107) } };
-        var client = factory.WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("Wikipedia:BaseUrl", "https://es.wikipedia.org/w/api.php");
-            builder.ConfigureServices(services =>
-            {
-                services.AddSingleton<IWikipediaClient>(wikipedia);
-                services.AddSingleton<IStoryWriter>(new FakeStoryWriter());
-            });
-        }).CreateClient();
-
-        var story = await client.GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/107/story");
-
-        Assert.Equal("https://es.wikipedia.org/?curid=107", story!.WikipediaUrl);
     }
 
     [Fact]
@@ -174,7 +217,7 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
         var writer = new FakeStoryWriter();
         var client = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
-            services.AddSingleton<IWikipediaClient>(new FakeWikipediaClient { Articles = { [108] = Article(108) } });
+            services.AddSingleton<IWikipediaClient>(SpanishArticle());
             services.AddSingleton<IStoryWriter>(writer);
             // A database file in a folder that doesn't exist: every query fails to open it.
             services.RemoveAll<DbContextOptions<TourGuideDbContext>>();
@@ -239,17 +282,18 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
             services.AddSingleton(writer);
         })).CreateClient();
 
-    private class RacingStoryWriter(TourGuideApiFactory factory) : IStoryWriter
+    private class RacingStoryWriter(TourGuideApiFactory factory, int pageId) : IStoryWriter
     {
-        public Task<WrittenStory> WriteAsync(WikipediaArticle article, CancellationToken cancellationToken = default)
+        public Task<WrittenStory> WriteAsync(
+            WikipediaArticle article, string language, CancellationToken cancellationToken = default)
         {
             using var db = factory.CreateDbContext();
             db.Stories.Add(new Story
             {
-                PageId = article.PageId, Language = "en", Text = "The other request's story.", Model = "other",
+                PageId = pageId, Language = language, Text = "La historia de la otra petición.", Model = "other",
             });
             db.SaveChanges();
-            return Task.FromResult(new WrittenStory("Our story.", "fake-model"));
+            return Task.FromResult(new WrittenStory("Nuestra historia.", "fake-model"));
         }
     }
 }

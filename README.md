@@ -20,7 +20,7 @@ Independent travellers who enjoy history and curious facts, and who prefer explo
 ### Out of scope for the MVP
 
 - User accounts and favourites
-- Multiple languages
+- Choosing the language in the app: stories are in Spanish (a server setting), and the app's buttons are in English
 - Offline mode
 - Background location (requires a native app, planned with Capacitor)
 
@@ -32,7 +32,7 @@ Independent travellers who enjoy history and curious facts, and who prefer explo
 | Backend | .NET Web API, C#, Entity Framework Core |
 | Database | MySQL |
 | Places data | Wikipedia API (geosearch) |
-| Story generation | AI model API, called from the backend |
+| Story generation | Google Gemini (free tier), or Claude; called from the backend |
 | Audio | Browser text-to-speech (Web Speech API) |
 | Native app (later) | Capacitor |
 
@@ -50,10 +50,11 @@ Phone (Angular PWA)  →  .NET API  →  Wikipedia API
 ### Main flow
 
 1. The phone sends its GPS coordinates to the API.
-2. The API asks Wikipedia for nearby places and returns them.
+2. The API asks English Wikipedia for nearby places (it has the most places worldwide), uses the Spanish name of each place that has a Spanish article, and returns them.
 3. When the user gets close to a place, the phone asks the API for its story.
-4. The API checks MySQL first. If the story isn't saved yet, it gets the Wikipedia article, asks the AI model to turn it into a short tour guide narration, saves it, and returns it.
-5. The phone reads the story aloud.
+4. The API checks MySQL first. If the story isn't saved yet, it gets the Wikipedia article (Spanish when it exists, otherwise English), asks the AI model to turn it into a short tour guide narration **in Spanish**, saves it, and returns it.
+   If the AI isn't available (no key, the free daily limit is used up, an error), the API returns the Wikipedia text instead and doesn't save it.
+5. The phone reads the story aloud, with a voice for the story's language.
 
 ### Why a backend?
 
@@ -78,12 +79,14 @@ Requirements: Docker Desktop, Node.js (LTS), and the .NET SDK 10 (only for `dotn
 
 **1. Passwords (once).** Copy `.env.example` to `.env` and choose your own passwords. `.env` is not committed.
 
-**2. AI key (once).** Stories are written by Claude. Create an API key at https://console.anthropic.com and save it as a user secret. Run this in your own terminal, so the key stays on your PC and never reaches the app or git:
+**2. AI key (once, free).** Stories are written by Google Gemini, which has a free tier. Create a key at https://aistudio.google.com ("Get API key", no card needed) and save it as a user secret. Run this in your own terminal, so the key stays on your PC and never reaches the app or git:
 
 ```powershell
 cd backend/TourGuide.Api
-dotnet user-secrets set "Anthropic:ApiKey" "sk-ant-..."
+dotnet user-secrets set "Gemini:ApiKey" "your-key"
 ```
+
+Without a key the app still works: stories are the Wikipedia text. To use Claude instead (paid), set `Ai:Provider` to `Claude` and save `Anthropic:ApiKey` the same way.
 
 **3. Run the app:**
 

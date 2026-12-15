@@ -2,19 +2,14 @@ using System.ComponentModel.DataAnnotations;
 
 namespace TourGuide.Api.Ai;
 
+// Which AI writes the stories.
 public class AiOptions
 {
-    public const string SectionName = "Anthropic";
+    public const string SectionName = "Ai";
+    public const string Gemini = "Gemini";
+    public const string Claude = "Claude";
 
-    // In development this comes from user-secrets, never from appsettings.json:
-    // dotnet user-secrets set "Anthropic:ApiKey" "sk-ant-..."
-    // When empty, the Anthropic SDK falls back to the ANTHROPIC_API_KEY environment variable.
-    public string? ApiKey { get; set; }
-
-    [Required]
-    public string Model { get; set; } = "claude-opus-5-5";
-
-    // A story request waits for this; the SDK retries once on 429/5xx/network errors.
-    [Range(5, 120)]
-    public int TimeoutSeconds { get; set; } = 45;
+    // Gemini has a free tier (a Google AI Studio key, no card). Claude needs a paid Anthropic key.
+    [Required, AllowedValues(Gemini, Claude)]
+    public string Provider { get; set; } = Gemini;
 }

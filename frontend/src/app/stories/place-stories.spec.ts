@@ -9,7 +9,8 @@ describe('PlaceStories', () => {
     pageId: 42,
     title: 'Puerta del Sol',
     text: 'Welcome to the Puerta del Sol.',
-    wikipediaUrl: 'https://en.wikipedia.org/?curid=42',
+    language: 'es',
+    wikipediaUrl: 'https://es.wikipedia.org/wiki/Puerta_del_Sol',
   };
 
   let http: HttpTestingController;
