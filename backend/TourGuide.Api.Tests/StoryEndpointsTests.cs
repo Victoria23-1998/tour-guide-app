@@ -82,7 +82,11 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
         SeedPlace(102, "Plaza Mayor");
         using (var db = factory.CreateDbContext())
         {
-            db.Stories.Add(new Story { PageId = 102, Language = "es", Text = "Historia guardada.", Model = "m" });
+            db.Stories.Add(new Story
+            {
+                PageId = 102, Language = "es", Text = "Historia guardada.", Model = "m",
+                PromptVersion = StoryPrompt.Version,
+            });
             db.SaveChanges();
         }
         var wikipedia = new FakeWikipediaClient();
@@ -276,6 +280,53 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
         var rejected = await client.GetAsync("/api/places/110/story");
 
         Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
+    }
+
+    [Fact]
+    public async Task Story_FromAnOlderPrompt_IsWrittenAgain_InPlace_AndItsAudioIsDeleted()
+    {
+        SeedPlace(116);
+        int storyId;
+        using (var db = factory.CreateDbContext())
+        {
+            var old = new Story { PageId = 116, Language = "es", Text = "¡Qué alegría estar aquí contigo!", Model = "m" };
+            db.Stories.Add(old);
+            db.SaveChanges();
+            db.StoryAudios.Add(new StoryAudio { StoryId = old.Id, Voice = "Charon", Model = "tts", Wav = [1, 2, 3] });
+            db.SaveChanges();
+            storyId = old.Id;
+        }
+        var writer = new FakeStoryWriter();
+
+        var story = await CreateClient(SpanishArticle(), writer)
+            .GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/116/story");
+
+        Assert.StartsWith("¡Bienvenido a Puerta del Sol!", story!.Text);
+        Assert.Equal(1, writer.Calls);
+        using var check = factory.CreateDbContext();
+        var saved = check.Stories.Single(s => s.PageId == 116);
+        Assert.Equal((storyId, StoryPrompt.Version, "fake-model"), (saved.Id, saved.PromptVersion, saved.Model));
+        Assert.StartsWith("¡Bienvenido", saved.Text);
+        // The recording read the old text: it's recorded again on the next Listen.
+        Assert.False(check.StoryAudios.Any(a => a.StoryId == storyId));
+    }
+
+    [Fact]
+    public async Task Story_FromAnOlderPrompt_IsStillServed_WhenTheAiFails()
+    {
+        SeedPlace(117);
+        using (var db = factory.CreateDbContext())
+        {
+            db.Stories.Add(new Story { PageId = 117, Language = "es", Text = "Historia antigua.", Model = "m" });
+            db.SaveChanges();
+        }
+        var writer = new FakeStoryWriter { Error = new StoryWriterException("quota") };
+
+        var story = await CreateClient(SpanishArticle(), writer)
+            .GetFromJsonAsync<StoryEndpoints.StoryResponse>("/api/places/117/story");
+
+        Assert.Equal("Historia antigua.", story!.Text);
+        Assert.Equal("/api/places/117/story/audio", story.AudioUrl);
     }
 
     [Fact]

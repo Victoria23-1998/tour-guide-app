@@ -63,6 +63,9 @@ namespace TourGuide.Api.Data.Migrations
                     b.Property<int>("PageId")
                         .HasColumnType("int");
 
+                    b.Property<int>("PromptVersion")
+                        .HasColumnType("int");
+
                     b.Property<string>("Text")
                         .IsRequired()
                         .HasColumnType("longtext");

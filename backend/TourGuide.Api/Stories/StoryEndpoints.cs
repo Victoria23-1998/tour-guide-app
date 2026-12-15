@@ -98,7 +98,8 @@ public static partial class StoryEndpoints
             new(pageId, place.Title, text, textLanguage, articleUrl,
                 saved && speechWriter.IsConfigured ? AudioPath(pageId) : null);
 
-        if (saved is not null)
+        // A story written with an older prompt is written again, so prompt changes reach saved stories too.
+        if (saved is not null && saved.PromptVersion >= StoryPrompt.Version)
         {
             return Results.Ok(Response(saved.Text, language, saved: true));
         }
@@ -134,15 +135,17 @@ public static partial class StoryEndpoints
         }
         catch (StoryWriterException)
         {
-            // The writer already logged the cause.
-            return Results.Ok(Response(StoryFallback.ForSpeech(article.Extract), article.Language, saved: false));
+            // The writer already logged the cause. A story from an older prompt still beats the raw Wikipedia text.
+            return saved is not null
+                ? Results.Ok(Response(saved.Text, language, saved: true))
+                : Results.Ok(Response(StoryFallback.ForSpeech(article.Extract), article.Language, saved: false));
         }
 
-        // 4. Save it. If saving fails, still give the user the story we have.
+        // 4. Save it (replacing an older one). If saving fails, still give the user the story we have.
         try
         {
             using var limit = Limit(timeout, cancellationToken);
-            var text = await SaveStoryAsync(db, pageId, language, written, limit.Token)
+            var text = await SaveStoryAsync(db, pageId, language, written, saved?.Id, limit.Token)
                 .WaitAsync(timeout, cancellationToken);
             return Results.Ok(Response(text, language, saved: true));
         }
@@ -178,15 +181,43 @@ public static partial class StoryEndpoints
             .FirstOrDefaultAsync(story => story.PageId == pageId && story.Language == language, cancellationToken);
 
     // Returns the saved text: ours, or the one a parallel request saved first.
+    // olderStoryId: a story from an older prompt, replaced in place (same id) rather than added.
     private static async Task<string> SaveStoryAsync(
-        TourGuideDbContext db, int pageId, string language, WrittenStory written, CancellationToken cancellationToken)
+        TourGuideDbContext db,
+        int pageId,
+        string language,
+        WrittenStory written,
+        int? olderStoryId,
+        CancellationToken cancellationToken)
     {
+        var model = DbText.Truncate(written.Model, Story.ModelMaxLength);
+
+        if (olderStoryId is { } id)
+        {
+            // One transaction: the recordings of the old text go with it, so the new text is recorded again.
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await db.StoryAudios.Where(audio => audio.StoryId == id).ExecuteDeleteAsync(cancellationToken);
+            var updated = await db.Stories
+                .Where(story => story.Id == id)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(story => story.Text, written.Text)
+                    .SetProperty(story => story.Model, model)
+                    .SetProperty(story => story.PromptVersion, StoryPrompt.Version), cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            if (updated == 1)
+            {
+                return written.Text;
+            }
+            // The old story was deleted meanwhile: add ours as a new one.
+        }
+
         db.Stories.Add(new Story
         {
             PageId = pageId,
             Language = language,
             Text = written.Text,
-            Model = DbText.Truncate(written.Model, Story.ModelMaxLength),
+            Model = model,
+            PromptVersion = StoryPrompt.Version,
         });
 
         try
