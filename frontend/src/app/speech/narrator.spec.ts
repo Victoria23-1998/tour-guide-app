@@ -157,8 +157,29 @@ describe('splitIntoChunks', () => {
 });
 
 describe('pickVoice', () => {
-  const voice = (name: string, lang: string, isDefault = false) =>
-    ({ name, lang, default: isDefault }) as SpeechSynthesisVoice;
+  const voice = (name: string, lang: string, isDefault = false, voiceURI = name) =>
+    ({ name, lang, default: isDefault, voiceURI }) as SpeechSynthesisVoice;
+
+  it("finds Safari's premium voice by its id, even with the same name as the basic one", () => {
+    const voices = [
+      voice('Mónica', 'es-ES', true, 'com.apple.voice.compact.es-ES.Monica'),
+      voice('Mónica', 'es-ES', false, 'com.apple.voice.premium.es-ES.Monica'),
+    ];
+
+    expect(pickVoice(voices, 'es')?.voiceURI).toBe('com.apple.voice.premium.es-ES.Monica');
+  });
+
+  it('prefers premium, then enhanced, then Google, then the default voice', () => {
+    const basic = voice('Jorge', 'es-ES', true);
+    const google = voice('Google español', 'es-ES');
+    const enhanced = voice('Paulina (Mejorada)', 'es-MX');
+    const premium = voice('Marisol', 'es-ES', false, 'com.apple.voice.premium.es-ES.Marisol');
+
+    expect(pickVoice([basic, google, enhanced, premium], 'es')).toBe(premium);
+    expect(pickVoice([basic, google, enhanced], 'es')).toBe(enhanced);
+    expect(pickVoice([basic, google], 'es')).toBe(google);
+    expect(pickVoice([voice('Paulina', 'es-MX'), basic], 'es')).toBe(basic);
+  });
 
   it('prefers a natural voice in the language', () => {
     const voices = [
