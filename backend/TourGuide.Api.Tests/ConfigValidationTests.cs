@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using TourGuide.Api.Ai;
+using TourGuide.Api.Audio;
 using TourGuide.Api.Cors;
 using TourGuide.Api.Data;
 using TourGuide.Api.Wikipedia;
@@ -51,6 +52,9 @@ public class ConfigValidationTests
     [InlineData("Gemini:Voice", "")]
     [InlineData("Gemini:SpeechTimeoutSeconds", "0")]
     [InlineData("Database:TimeoutSeconds", "0")]
+    [InlineData("Audio:LamePath", "")]
+    [InlineData("Audio:Mp3Bitrate", "8")]
+    [InlineData("Audio:EncodeTimeoutSeconds", "0")]
     public void InvalidSetting_StopsTheApp(string key, string value)
     {
         Assert.Throws<OptionsValidationException>(() => Validate(new() { [key] = value }));
@@ -81,6 +85,7 @@ public class ConfigValidationTests
         services.AddFrontendCors(configuration);
         services.AddTourGuideDatabase(configuration);
         services.AddStoryWriter(configuration);
+        services.AddAudioEncoder(configuration);
 
         using var provider = services.BuildServiceProvider();
         provider.GetRequiredService<IStartupValidator>().Validate();

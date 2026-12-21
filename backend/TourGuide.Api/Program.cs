@@ -1,4 +1,5 @@
 using TourGuide.Api.Ai;
+using TourGuide.Api.Audio;
 using TourGuide.Api.Cors;
 using TourGuide.Api.Data;
 using TourGuide.Api.Places;
@@ -15,6 +16,7 @@ builder.Services.AddWikipedia(builder.Configuration);
 builder.Services.AddFrontendCors(builder.Configuration);
 builder.Services.AddTourGuideDatabase(builder.Configuration);
 builder.Services.AddStoryWriter(builder.Configuration);
+builder.Services.AddAudioEncoder(builder.Configuration);
 builder.Services.AddPlaces();
 builder.Services.AddStoryRateLimiter();
 

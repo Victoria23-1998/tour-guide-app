@@ -10,6 +10,10 @@ COPY TourGuide.Api/ TourGuide.Api/
 RUN dotnet publish TourGuide.Api/TourGuide.Api.csproj -c Release -o /app --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
+# LAME converts story recordings from WAV to MP3 (about 6 times smaller), see Audio/LameMp3Encoder.cs.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends lame \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app .
 # The image's default non-root user. The base image already listens on 8080 (ASPNETCORE_HTTP_PORTS).

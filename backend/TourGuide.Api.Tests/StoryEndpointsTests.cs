@@ -292,7 +292,7 @@ public class StoryEndpointsTests(TourGuideApiFactory factory) : IClassFixture<To
             var old = new Story { PageId = 116, Language = "es", Text = "¡Qué alegría estar aquí contigo!", Model = "m" };
             db.Stories.Add(old);
             db.SaveChanges();
-            db.StoryAudios.Add(new StoryAudio { StoryId = old.Id, Voice = "Charon", Model = "tts", Wav = [1, 2, 3] });
+            db.StoryAudios.Add(new StoryAudio { StoryId = old.Id, Voice = "Charon", Model = "tts", Data = [1, 2, 3], ContentType = "audio/mpeg" });
             db.SaveChanges();
             storyId = old.Id;
         }
