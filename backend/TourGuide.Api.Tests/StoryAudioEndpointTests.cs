@@ -33,9 +33,9 @@ public class StoryAudioEndpointTests(TourGuideApiFactory factory) : IClassFixtur
         var second = await client.GetAsync("/api/places/201/story/audio");
 
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
-        Assert.Equal("audio/wav", first.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("audio/mpeg", first.Content.Headers.ContentType?.MediaType);
         var wav = await first.Content.ReadAsByteArrayAsync();
-        Assert.Equal($"RIFF TestVoice: {StoryText}", System.Text.Encoding.UTF8.GetString(wav));
+        Assert.Equal($"MP3:RIFF TestVoice: {StoryText}", System.Text.Encoding.UTF8.GetString(wav));
         Assert.Equal(wav, await second.Content.ReadAsByteArrayAsync());
         Assert.Equal(1, voice.Calls);
 
@@ -53,7 +53,7 @@ public class StoryAudioEndpointTests(TourGuideApiFactory factory) : IClassFixtur
 
         var response = await CreateClient(other).GetAsync("/api/places/202/story/audio");
 
-        Assert.StartsWith("RIFF Sulafat", await response.Content.ReadAsStringAsync());
+        Assert.StartsWith("MP3:RIFF Sulafat", await response.Content.ReadAsStringAsync());
         Assert.Equal(1, other.Calls);
         using var db = factory.CreateDbContext();
         Assert.Equal(2, db.StoryAudios.Count(a => a.Story.PageId == 202));
@@ -173,5 +173,8 @@ public class StoryAudioEndpointTests(TourGuideApiFactory factory) : IClassFixtur
 
     private HttpClient CreateClient(ISpeechWriter voice) =>
         factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-            services.AddSingleton(voice))).CreateClient();
+        {
+            services.AddSingleton(voice);
+            services.AddSingleton<TourGuide.Api.Audio.IAudioEncoder>(new FakeAudioEncoder());
+        })).CreateClient();
 }

@@ -34,6 +34,7 @@ public class TourGuideDbContext(DbContextOptions<TourGuideDbContext> options) : 
         {
             audio.Property(a => a.Voice).HasMaxLength(StoryAudio.VoiceMaxLength);
             audio.Property(a => a.Model).HasMaxLength(StoryAudio.ModelMaxLength);
+            audio.Property(a => a.ContentType).HasMaxLength(StoryAudio.ContentTypeMaxLength);
             audio.HasOne(a => a.Story)
                 .WithMany()
                 .HasForeignKey(a => a.StoryId)

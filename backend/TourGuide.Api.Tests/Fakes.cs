@@ -68,3 +68,10 @@ public class FakeSpeechWriter : ISpeechWriter
             : Task.FromException<SpokenStory>(Error);
     }
 }
+
+// Stands in for LAME: tests can't count on it being installed.
+public class FakeAudioEncoder : TourGuide.Api.Audio.IAudioEncoder
+{
+    public Task<TourGuide.Api.Audio.EncodedAudio> EncodeAsync(byte[] wav, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new TourGuide.Api.Audio.EncodedAudio([.. "MP3:"u8, .. wav], "audio/mpeg"));
+}
