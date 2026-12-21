@@ -69,9 +69,23 @@ public class FakeSpeechWriter : ISpeechWriter
     }
 }
 
-// Stands in for LAME: tests can't count on it being installed.
+// Stands in for LAME: tests can't count on it being installed. Like the real one, a failure returns the WAV;
+// Throw simulates an unexpected error.
 public class FakeAudioEncoder : TourGuide.Api.Audio.IAudioEncoder
 {
-    public Task<TourGuide.Api.Audio.EncodedAudio> EncodeAsync(byte[] wav, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new TourGuide.Api.Audio.EncodedAudio([.. "MP3:"u8, .. wav], "audio/mpeg"));
+    public bool Fails { get; set; }
+    public bool Throws { get; set; }
+    public int Calls { get; private set; }
+
+    public Task<TourGuide.Api.Audio.EncodedAudio> EncodeAsync(byte[] wav, CancellationToken cancellationToken = default)
+    {
+        Calls++;
+        if (Throws)
+        {
+            throw new ObjectDisposedException("stdin");
+        }
+        return Task.FromResult(Fails
+            ? new TourGuide.Api.Audio.EncodedAudio(wav, "audio/wav")
+            : new TourGuide.Api.Audio.EncodedAudio([.. "MP3:"u8, .. wav], "audio/mpeg"));
+    }
 }

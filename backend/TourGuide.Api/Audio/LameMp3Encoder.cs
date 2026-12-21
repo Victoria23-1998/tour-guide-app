@@ -55,12 +55,12 @@ public class LameMp3Encoder(IOptions<AudioOptions> options, ILogger<LameMp3Encod
         }
 
         using var process = Process.Start(start) ?? throw new InvalidOperationException("LAME did not start.");
+        // Read stdout and stderr while stdin is written: a full pipe would otherwise block both programs.
+        using var output = new MemoryStream();
+        var reading = process.StandardOutput.BaseStream.CopyToAsync(output, cancellationToken);
+        var errors = process.StandardError.ReadToEndAsync(cancellationToken);
         try
         {
-            // Read stdout and stderr while stdin is written: a full pipe would otherwise block both programs.
-            using var output = new MemoryStream();
-            var reading = process.StandardOutput.BaseStream.CopyToAsync(output, cancellationToken);
-            var errors = process.StandardError.ReadToEndAsync(cancellationToken);
             await process.StandardInput.BaseStream.WriteAsync(wav, cancellationToken);
             process.StandardInput.Close();
 
@@ -78,6 +78,16 @@ public class LameMp3Encoder(IOptions<AudioOptions> options, ILogger<LameMp3Encod
             if (!process.HasExited)
             {
                 process.Kill(entireProcessTree: true);
+            }
+            // Let the readers finish (the pipes close with the process) before `output` is disposed, so nothing
+            // keeps running in the background. Their own errors don't matter any more.
+            try
+            {
+                await Task.WhenAll(reading, errors);
+            }
+            catch
+            {
+                // Ignored: the first error is the one rethrown below.
             }
             throw;
         }

@@ -59,6 +59,13 @@ public static partial class StoryEndpoints
 
         if (saved is not null)
         {
+            // A WAV is saved when LAME failed (maybe only for a moment), or it is from before MP3: try again,
+            // so it doesn't stay about 6 times bigger for good.
+            if (saved.ContentType == LameMp3Encoder.Wav)
+            {
+                saved = await ConvertSavedWavAsync(
+                    db, story.Value.StoryId, voice, saved, encoder, timeout, logger, cancellationToken);
+            }
             return Results.File(saved.Data, saved.ContentType);
         }
 
@@ -115,8 +122,18 @@ public static partial class StoryEndpoints
             return null;
         }
 
-        // MP3 is about 6 times smaller than the WAV Google sends. On a failure the encoder keeps the WAV.
-        var audio = await encoder.EncodeAsync(spoken.Wav, CancellationToken.None);
+        // MP3 is about 6 times smaller than the WAV Google sends. On a failure the WAV is kept (and converted on
+        // a later Listen), so the paid-for recording is never lost.
+        EncodedAudio audio;
+        try
+        {
+            audio = await encoder.EncodeAsync(spoken.Wav, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not convert story audio to MP3, so it is kept as WAV");
+            audio = new EncodedAudio(spoken.Wav, LameMp3Encoder.Wav);
+        }
 
         // If saving fails, still give the user the audio we have.
         try
@@ -131,6 +148,51 @@ public static partial class StoryEndpoints
             logger.LogWarning(ex, "Could not save story audio");
             return audio;
         }
+    }
+
+    // Converts a saved WAV to MP3 and saves the MP3 in its place. Best effort: on any failure the WAV is served.
+    private static async Task<EncodedAudio> ConvertSavedWavAsync(
+        TourGuideDbContext db,
+        int storyId,
+        string voice,
+        EncodedAudio wav,
+        IAudioEncoder encoder,
+        TimeSpan timeout,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        EncodedAudio converted;
+        try
+        {
+            converted = await encoder.EncodeAsync(wav.Data, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not convert saved story audio to MP3");
+            return wav;
+        }
+
+        if (converted.ContentType == LameMp3Encoder.Wav)
+        {
+            return wav; // The encoder logged why.
+        }
+
+        try
+        {
+            using var limit = Limit(timeout, cancellationToken);
+            await db.StoryAudios
+                .Where(a => a.StoryId == storyId && a.Voice == voice && a.ContentType == LameMp3Encoder.Wav)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(a => a.Data, converted.Data)
+                    .SetProperty(a => a.ContentType, converted.ContentType), limit.Token)
+                .WaitAsync(timeout, cancellationToken);
+        }
+        catch (Exception ex) when (ex is DbException or TimeoutException
+                                   || ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not save the MP3 of a story's audio");
+        }
+        return converted;
     }
 
     private static Task<EncodedAudio?> FindAudioAsync(

@@ -171,10 +171,56 @@ public class StoryAudioEndpointTests(TourGuideApiFactory factory) : IClassFixtur
         }
     }
 
-    private HttpClient CreateClient(ISpeechWriter voice) =>
+    [Fact]
+    public async Task Audio_KeepsTheWav_WhenTheEncoderFails_AndConvertsItOnALaterListen()
+    {
+        SeedStory(210);
+        var voice = new FakeSpeechWriter();
+        var encoder = new FakeAudioEncoder { Fails = true };
+        var client = CreateClient(voice, encoder);
+
+        var first = await client.GetAsync("/api/places/210/story/audio");
+        Assert.Equal("audio/wav", first.Content.Headers.ContentType?.MediaType);
+        Assert.StartsWith("RIFF", await first.Content.ReadAsStringAsync());
+        Assert.Equal("audio/wav", SavedContentType(210));
+
+        // LAME works again (it failed only for a moment, or the WAV is from before MP3).
+        encoder.Fails = false;
+        var second = await client.GetAsync("/api/places/210/story/audio");
+        var third = await client.GetAsync("/api/places/210/story/audio");
+
+        Assert.Equal("audio/mpeg", second.Content.Headers.ContentType?.MediaType);
+        Assert.StartsWith("MP3:RIFF", await second.Content.ReadAsStringAsync());
+        Assert.Equal("audio/mpeg", SavedContentType(210));
+        Assert.Equal("audio/mpeg", third.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(1, voice.Calls); // Recorded once; only converted later.
+        Assert.Equal(2, encoder.Calls); // The MP3 is served from the database, not converted again.
+    }
+
+    [Fact]
+    public async Task Audio_KeepsTheRecording_WhenTheEncoderThrows()
+    {
+        // Google's recording is already paid for: an unexpected encoder error must not lose it.
+        SeedStory(211);
+        var client = CreateClient(new FakeSpeechWriter(), new FakeAudioEncoder { Throws = true });
+
+        var response = await client.GetAsync("/api/places/211/story/audio");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("audio/wav", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("audio/wav", SavedContentType(211));
+    }
+
+    private string SavedContentType(int pageId)
+    {
+        using var db = factory.CreateDbContext();
+        return db.StoryAudios.Single(a => a.Story.PageId == pageId).ContentType;
+    }
+
+    private HttpClient CreateClient(ISpeechWriter voice, FakeAudioEncoder? encoder = null) =>
         factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.AddSingleton(voice);
-            services.AddSingleton<TourGuide.Api.Audio.IAudioEncoder>(new FakeAudioEncoder());
+            services.AddSingleton<TourGuide.Api.Audio.IAudioEncoder>(encoder ?? new FakeAudioEncoder());
         })).CreateClient();
 }
