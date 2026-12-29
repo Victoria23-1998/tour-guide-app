@@ -3,6 +3,7 @@ using TourGuide.Api.Audio;
 using TourGuide.Api.Cors;
 using TourGuide.Api.Data;
 using TourGuide.Api.Places;
+using TourGuide.Api.Proxy;
 using TourGuide.Api.Stories;
 using TourGuide.Api.Wikipedia;
 
@@ -19,10 +20,14 @@ builder.Services.AddStoryWriter(builder.Configuration);
 builder.Services.AddAudioEncoder(builder.Configuration);
 builder.Services.AddPlaces();
 builder.Services.AddStoryRateLimiter();
+builder.Services.AddReverseProxy();
 
 var app = builder.Build();
 
 app.MigrateDatabaseIfConfigured();
+
+// First, so everything after it sees the visitor's real address and scheme (behind Caddy in production).
+app.UseReverseProxy();
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())

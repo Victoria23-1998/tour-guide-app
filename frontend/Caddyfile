@@ -1,0 +1,25 @@
+# Production web server (frontend/Dockerfile, compose.prod.yaml). For the domain in DOMAIN, Caddy gets an HTTPS
+# certificate from Let's Encrypt by itself, redirects http:// to https://, serves the app and proxies /api.
+#
+# Privacy: there is no `log` directive on purpose, so Caddy keeps no access log. Request URLs such as
+# /api/places/nearby?lat=…&lon=… contain the user's exact position.
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# The API (no published port: only Caddy can reach it). Caddy sends X-Forwarded-For/-Proto with the
+	# visitor's real address, which the API trusts because Proxy__TrustForwardedHeaders is set.
+	handle /api/* {
+		reverse_proxy api:8080
+	}
+
+	handle {
+		root * /srv
+		# The PWA must always ask for these, or an installed app would never see a new version.
+		@always_fresh path /index.html /ngsw-worker.js /ngsw.json /manifest.webmanifest
+		header @always_fresh Cache-Control "no-cache"
+		# Any other path is the app itself (index.html), like `ng serve` does.
+		try_files {path} /index.html
+		file_server
+	}
+}
