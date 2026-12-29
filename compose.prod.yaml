@@ -1,0 +1,68 @@
+# Production on a server (see docs/deploy.md):
+#   docker compose -f compose.prod.yaml up -d --build   start, or update after `git pull`
+#   docker compose -f compose.prod.yaml logs -f api     API logs
+# Secrets and the domain come from .env next to this file (copy .env.production.example). .env is not committed.
+# Only Caddy (`web`) is reachable from outside: MySQL and the API have no published ports.
+
+# Its own name, so a test run on a development PC doesn't share containers or volumes with compose.yaml.
+name: tourguide-prod
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: tourguide
+      MYSQL_USER: tourguide
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      # 127.0.0.1, not localhost: see compose.yaml.
+      test: ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1', '--silent']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__TourGuide: server=mysql;port=3306;database=tourguide;user=tourguide;password=${MYSQL_PASSWORD};Connect Timeout=5
+      Database__MigrateOnStartup: 'true'
+      Gemini__ApiKey: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}
+      # Behind Caddy: take the visitor's address and scheme from X-Forwarded-For/-Proto (Proxy/ProxyExtensions.cs).
+      Proxy__TrustForwardedHeaders: 'true'
+      # Caddy serves the app and the API from the same address, so the browser never uses CORS. The setting
+      # is still required at startup, so it names the app's own address.
+      Cors__AllowedOrigins__0: https://${DOMAIN:?Set DOMAIN in .env}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - '${HTTP_PORT:-80}:80'
+      - '${HTTPS_PORT:-443}:443'
+      - '${HTTPS_PORT:-443}:443/udp' # HTTP/3
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+    volumes:
+      # The HTTPS certificates: kept, so a restart doesn't ask Let's Encrypt again (it has rate limits).
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  caddy-data:
+  caddy-config:

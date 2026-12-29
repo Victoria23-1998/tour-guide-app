@@ -68,8 +68,10 @@ Phone (Angular PWA)  →  .NET API  →  Wikipedia API
 tour-guide-app/
 ├── backend/
 │   └── TourGuide.Api/    .NET Web API
-├── frontend/             Angular app
-├── compose.yaml          The backend in Docker: MySQL + the API
+├── frontend/             Angular app (+ Dockerfile and Caddyfile for production)
+├── docs/deploy.md        How to put the app on the internet (Oracle Cloud, free)
+├── compose.yaml          Development: MySQL + the API in Docker
+├── compose.prod.yaml     Production: MySQL + the API + Caddy (HTTPS)
 └── README.md
 ```
 
@@ -103,6 +105,10 @@ npm start
 Then open http://localhost:4200. Stop the backend with `docker compose stop`.
 
 The API runs in Docker because Windows Smart App Control blocks the unsigned files that `dotnet run` builds.
+
+## Deployment
+
+The app runs on a free Oracle Cloud server with Docker Compose ([compose.prod.yaml](compose.prod.yaml)). Caddy serves the app, sends `/api` to the API and gets the HTTPS certificate by itself. Step by step: [docs/deploy.md](docs/deploy.md).
 
 ## Development workflow
 
