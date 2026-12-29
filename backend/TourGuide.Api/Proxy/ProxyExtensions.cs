@@ -1,16 +1,29 @@
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Options;
 
 namespace TourGuide.Api.Proxy;
+
+public class ProxyOptions
+{
+    public const string SectionName = "Proxy";
+
+    // True only behind Caddy (compose.prod.yaml). Without a proxy in front, anyone could send X-Forwarded-For
+    // and pick their own rate-limit bucket.
+    public bool TrustForwardedHeaders { get; set; }
+}
 
 // In production the API sits behind Caddy (compose.prod.yaml), which handles HTTPS and forwards requests.
 // Without this, every request would look like it came from Caddy over plain HTTP: all users would share one
 // rate-limit bucket, and HTTPS redirection would not know the visitor already uses HTTPS.
 public static class ProxyExtensions
 {
-    public const string SectionName = "Proxy";
-
-    public static IServiceCollection AddReverseProxy(this IServiceCollection services)
+    public static IServiceCollection AddReverseProxy(this IServiceCollection services, IConfiguration configuration)
     {
+        services.AddOptions<ProxyOptions>()
+            .Bind(configuration.GetSection(ProxyOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         services.Configure<ForwardedHeadersOptions>(options =>
         {
             options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
@@ -24,11 +37,9 @@ public static class ProxyExtensions
         return services;
     }
 
-    // Only when Proxy:TrustForwardedHeaders is true (set in compose.prod.yaml). Without a proxy in front,
-    // anyone could send X-Forwarded-For and pick their own rate-limit bucket.
     public static WebApplication UseReverseProxy(this WebApplication app)
     {
-        if (app.Configuration.GetValue<bool>($"{SectionName}:TrustForwardedHeaders"))
+        if (app.Services.GetRequiredService<IOptions<ProxyOptions>>().Value.TrustForwardedHeaders)
         {
             app.UseForwardedHeaders();
         }

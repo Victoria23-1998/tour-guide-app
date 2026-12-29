@@ -5,6 +5,7 @@ using TourGuide.Api.Ai;
 using TourGuide.Api.Audio;
 using TourGuide.Api.Cors;
 using TourGuide.Api.Data;
+using TourGuide.Api.Proxy;
 using TourGuide.Api.Wikipedia;
 
 namespace TourGuide.Api.Tests;
@@ -86,6 +87,7 @@ public class ConfigValidationTests
         services.AddTourGuideDatabase(configuration);
         services.AddStoryWriter(configuration);
         services.AddAudioEncoder(configuration);
+        services.AddReverseProxy(configuration);
 
         using var provider = services.BuildServiceProvider();
         provider.GetRequiredService<IStartupValidator>().Validate();

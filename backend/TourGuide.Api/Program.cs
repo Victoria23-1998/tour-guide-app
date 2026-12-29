@@ -20,7 +20,7 @@ builder.Services.AddStoryWriter(builder.Configuration);
 builder.Services.AddAudioEncoder(builder.Configuration);
 builder.Services.AddPlaces();
 builder.Services.AddStoryRateLimiter();
-builder.Services.AddReverseProxy();
+builder.Services.AddReverseProxy(builder.Configuration);
 
 var app = builder.Build();
 

@@ -1,8 +1,15 @@
 # Production web server (frontend/Dockerfile, compose.prod.yaml). For the domain in DOMAIN, Caddy gets an HTTPS
 # certificate from Let's Encrypt by itself, redirects http:// to https://, serves the app and proxies /api.
 #
-# Privacy: there is no `log` directive on purpose, so Caddy keeps no access log. Request URLs such as
-# /api/places/nearby?lat=…&lon=… contain the user's exact position.
+# Privacy: request URLs such as /api/places/nearby?lat=…&lon=… contain the user's exact position, so no log may
+# contain them. There is no access log (no `log` directive in the site), and the loggers that write the request
+# on an error (e.g. a 502 while the API restarts) are switched off below. Caddy still logs its own work, such as
+# getting certificates.
+{
+	log default {
+		exclude http.log.error http.handlers.reverse_proxy
+	}
+}
 
 {$DOMAIN} {
 	encode zstd gzip
@@ -15,11 +22,26 @@
 
 	handle {
 		root * /srv
-		# The PWA must always ask for these, or an installed app would never see a new version.
-		@always_fresh path /index.html /ngsw-worker.js /ngsw.json /manifest.webmanifest
-		header @always_fresh Cache-Control "no-cache"
-		# Any other path is the app itself (index.html), like `ng serve` does.
-		try_files {path} /index.html
+
+		# Build files with a content hash in their name (main-ABCD1234.js) never change: cache them for good.
+		# Everything else (index.html, ngsw.json, the manifest, icons…) must be checked every time, or a phone
+		# could keep an old index.html that points to files that no longer exist after an update.
+		@hashed path_regexp -[A-Z0-9]{8}\.(js|css)$
+		@not_hashed not path_regexp -[A-Z0-9]{8}\.(js|css)$
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		header @not_hashed Cache-Control "no-cache"
+
+		# A path without a file extension is a page of the app: answer with index.html, like `ng serve`.
+		# A missing file (an old chunk, a typo) gets a real 404 instead of HTML.
+		@page not path_regexp \.[^/]+$
+		rewrite @page /index.html
 		file_server
+	}
+
+	# An error (a missing file, a 502) must never be cached, even for a hashed file name: after going back to
+	# an older version, that file could exist again.
+	handle_errors {
+		header Cache-Control "no-store"
+		respond "{err.status_code} {err.status_text}"
 	}
 }

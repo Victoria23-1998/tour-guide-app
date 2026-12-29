@@ -95,7 +95,7 @@ The first time, type `yes` to trust the server. You are now on the server: the p
 
 ```bash
 sudo apt update && sudo apt -y upgrade
-sudo apt install -y docker.io docker-compose-v2 git
+sudo apt install -y docker.io docker-compose-v2 docker-buildx git
 sudo usermod -aG docker ubuntu
 
 # Oracle's Ubuntu also blocks web ports in its own firewall (iptables), besides step 4.
@@ -160,7 +160,8 @@ docker compose -f compose.prod.yaml up -d --build
 
 ```bash
 cd ~/tour-guide-app
-docker compose -f compose.prod.yaml exec mysql sh -c 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" tourguide' > backup.sql
+# -T: no terminal, so the binary recordings stay intact. --single-transaction: the app keeps working meanwhile.
+docker compose -f compose.prod.yaml exec -T mysql sh -c 'mysqldump --single-transaction --hex-blob -uroot -p"$MYSQL_ROOT_PASSWORD" tourguide' > backup.sql
 ```
 
 ```powershell
