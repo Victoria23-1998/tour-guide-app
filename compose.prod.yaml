@@ -1,6 +1,8 @@
-# Production on a server (see docs/deploy.md):
-#   docker compose -f compose.prod.yaml up -d --build   start, or update after `git pull`
-#   docker compose -f compose.prod.yaml logs -f api     API logs
+# Production on a server (see docs/deploy.md). The server's .env sets COMPOSE_FILE=compose.prod.yaml, so there:
+#   docker compose pull && docker compose up -d --no-build   start, or update after `git pull`
+#   docker compose logs -f api                                 API logs
+# The api and web images are built by GitHub Actions (.github/workflows/images.yml) and downloaded from ghcr.io:
+# the server never builds. On a PC, `up -d --build` builds them locally instead (see CLAUDE.md).
 # Secrets and the domain come from .env next to this file (copy .env.production.example). .env is not committed.
 # Only Caddy (`web`) is reachable from outside: MySQL and the API have no published ports.
 
@@ -10,6 +12,15 @@ name: tourguide-prod
 services:
   mysql:
     image: mysql:8.4
+    # Sized for a 1 GB server (Google Cloud e2-micro): by default MySQL takes about 490 MB. The data is small
+    # (places, stories, ~250 KB per recording), so a small cache is enough.
+    command:
+      - --innodb-buffer-pool-size=64M
+      - --performance-schema=OFF # monitoring tables we don't use: the biggest saving
+      - --innodb-log-buffer-size=8M
+      - --temptable-max-ram=16M
+      - --table-open-cache=200
+      - --disable-log-bin # binary log: only for replication, which we don't have
     environment:
       MYSQL_DATABASE: tourguide
       MYSQL_USER: tourguide
@@ -26,6 +37,7 @@ services:
     restart: unless-stopped
 
   api:
+    image: ghcr.io/victoria23-1998/tour-guide-api:latest
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -45,6 +57,7 @@ services:
     restart: unless-stopped
 
   web:
+    image: ghcr.io/victoria23-1998/tour-guide-web:latest
     build:
       context: ./frontend
       dockerfile: Dockerfile

@@ -66,10 +66,11 @@ Phone (Angular PWA)  →  .NET API  →  Wikipedia API
 
 ```
 tour-guide-app/
+├── .github/workflows/    GitHub Actions: builds the production images
 ├── backend/
 │   └── TourGuide.Api/    .NET Web API
 ├── frontend/             Angular app (+ Dockerfile and Caddyfile for production)
-├── docs/deploy.md        How to put the app on the internet (Oracle Cloud, free)
+├── docs/deploy.md        How to put the app on the internet (Google Cloud, free)
 ├── compose.yaml          Development: MySQL + the API in Docker
 ├── compose.prod.yaml     Production: MySQL + the API + Caddy (HTTPS)
 └── README.md
@@ -108,7 +109,7 @@ The API runs in Docker because Windows Smart App Control blocks the unsigned fil
 
 ## Deployment
 
-The app runs on a free Oracle Cloud server with Docker Compose ([compose.prod.yaml](compose.prod.yaml)). Caddy serves the app, sends `/api` to the API and gets the HTTPS certificate by itself. Step by step: [docs/deploy.md](docs/deploy.md).
+The app runs on a free Google Cloud server (e2-micro) with Docker Compose ([compose.prod.yaml](compose.prod.yaml)). Caddy serves the app, sends `/api` to the API and gets the HTTPS certificate by itself. GitHub Actions builds the images on every merge to `main` ([images.yml](.github/workflows/images.yml)), and the server only downloads them. Step by step: [docs/deploy.md](docs/deploy.md).
 
 ## Development workflow
 
