@@ -95,13 +95,18 @@ sudo swapon /swapfile
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab   # keep it after a restart
 free -h                                                       # "Swap: 2.0Gi"
 
-# NEEDRESTART_MODE=a: restart services by itself instead of asking in a blue window.
-sudo NEEDRESTART_MODE=a apt-get update
-sudo NEEDRESTART_MODE=a apt-get install -y docker.io docker-compose-v2 git
+# Install without questions: no blue windows asking which services to restart or which settings to keep.
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+sudo -E apt-get update
+sudo -E apt-get -y upgrade            # the security updates published since Google made the Ubuntu image
+sudo -E apt-get install -y docker.io docker-compose-v2 git
 sudo usermod -aG docker $USER
+sudo reboot
 ```
 
-Close the SSH window and click **SSH** again, so your user can use Docker.
+`reboot` restarts the server, so the updates (maybe a new kernel) take effect and your user can use Docker.
+The SSH window disconnects: wait a minute and click **SSH** again. After this, Ubuntu installs security
+updates by itself every day.
 
 ## 6. Your DuckDNS address
 
@@ -170,7 +175,8 @@ home screen (Safari: Share → Add to Home Screen; Chrome: ⋮ → Install app).
 ## Later
 
 **Update** to the newest version: merge the pull request on GitHub, wait until the **Images** workflow is
-green (the **Actions** tab, about 5 minutes), then on the server:
+green (the **Actions** tab, about 5 minutes; `latest` moves only when both images are ready), then on the
+server:
 
 ```bash
 cd ~/tour-guide-app
@@ -179,6 +185,20 @@ docker compose pull
 docker compose up -d --no-build
 docker image prune -f      # delete the old images, so the disk doesn't fill up
 ```
+
+**Go back to an older version** if an update breaks something: on GitHub → **Commits**, copy the full SHA of
+the last good commit on `main` (the copy button). On the server, add it to `.env`:
+
+```bash
+cd ~/tour-guide-app
+nano .env                          # add a line: IMAGE_TAG=<the SHA>
+docker compose pull
+docker compose up -d --no-build
+```
+
+That runs exactly the images built from that commit. To return to the newest version later, delete the
+`IMAGE_TAG` line and run `pull` and `up` again. (The database isn't rolled back: a newer version's migrations
+stay, so go back only a short way.)
 
 **Back up** the database (places, stories, recordings):
 
@@ -209,7 +229,8 @@ docker stats --no-stream         # memory per container
 | `docker compose pull`: `denied` or `unauthorized` | The images are still private (step 1), or GitHub hasn't built them yet (the **Actions** tab) |
 | The browser can't connect at all | **Allow HTTP/HTTPS traffic** wasn't ticked: VM instance → **Edit** → Networking → tick both → **Save** |
 | Caddy logs say the certificate failed | DuckDNS doesn't point to this server (step 6: does `~/duckdns.sh` print OK?), or port 80 is closed |
-| `permission denied ... docker.sock` | You didn't reconnect after step 5 |
+| `permission denied ... docker.sock` | The server didn't restart after step 5: run `sudo reboot` and reconnect |
+| `docker compose pull`: `manifest unknown` | `IMAGE_TAG` in `.env` isn't a full commit SHA from `main` |
 | `Set GEMINI_API_KEY in .env` | `.env` is missing or a value is empty (step 7) |
 | `no configuration file provided` | You're not in `~/tour-guide-app`, or `COMPOSE_FILE` is missing from `.env` |
 | Stories are the Wikipedia text | The Gemini key is wrong, or its free daily limit is used up: see `logs api` |

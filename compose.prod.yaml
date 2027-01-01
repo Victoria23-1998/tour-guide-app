@@ -37,7 +37,8 @@ services:
     restart: unless-stopped
 
   api:
-    image: ghcr.io/victoria23-1998/tour-guide-api:latest
+    # IMAGE_TAG (optional, in .env): a commit SHA from main, to run that version instead of the newest.
+    image: ghcr.io/victoria23-1998/tour-guide-api:${IMAGE_TAG:-latest}
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -57,7 +58,7 @@ services:
     restart: unless-stopped
 
   web:
-    image: ghcr.io/victoria23-1998/tour-guide-web:latest
+    image: ghcr.io/victoria23-1998/tour-guide-web:${IMAGE_TAG:-latest}
     build:
       context: ./frontend
       dockerfile: Dockerfile
