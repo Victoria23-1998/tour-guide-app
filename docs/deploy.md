@@ -26,16 +26,16 @@ You need about one hour the first time. Commands in **bash** run on the server.
 
 ---
 
-## 1. Make the app's images public (once, on GitHub)
+## 1. The app's images are public (nothing to do)
 
-GitHub builds the images when a change is merged into `main`. They start **private**, so the server couldn't
-download them. For **each** of the two packages, `tour-guide-api` and `tour-guide-web`:
+GitHub builds the images when a change is merged into `main`. The server downloads them without logging in,
+so they must be **public**. They are, because this repository is public (checked on 2027-01-01). They contain
+only the app's code; the secrets (passwords, Gemini key) are never in an image: they stay in the server's
+`.env` (step 7).
 
-GitHub → your profile picture → **Your profile** → **Packages** → the package → **Package settings** (bottom
+If `docker compose pull` ever says `denied` or `unauthorized`: GitHub → your profile picture → **Your
+profile** → **Packages** → the package (`tour-guide-api` or `tour-guide-web`) → **Package settings** (bottom
 right) → **Change visibility** → **Public**.
-
-They contain only the app's code, which is already public in this repository. The secrets (passwords, Gemini
-key) are never in an image: they stay in the server's `.env` (step 7).
 
 ## 2. Google Cloud account and a budget alert
 
