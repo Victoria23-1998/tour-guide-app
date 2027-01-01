@@ -1,0 +1,93 @@
+# Builds the two production images (the API, and the app served by Caddy) and pushes them to GitHub's registry,
+# ghcr.io. The server (docs/deploy.md) only downloads and runs them: a Google Cloud e2-micro has 1 GB of memory,
+# too little to build .NET and Angular itself.
+#
+# - Only `main` pushes. Pull requests (and manual runs on other branches) build without pushing, so a broken
+#   Dockerfile shows up before merging, and unmerged code never reaches the server.
+# - Each image is pushed with the commit as its tag (`:<sha>`). Only when BOTH are pushed does the last job move
+#   `:latest` to that commit, so the server never gets a new API with an old app, or the other way round.
+#   The server can also pin one commit with IMAGE_TAG in its .env (to go back to an older version).
+# - Actions are pinned to full commit SHAs (the version is in the comment): a moved tag can't change what runs
+#   with the token that writes the images.
+name: Images
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run per branch at a time. On main, runs wait for each other (never cancelled halfway through moving
+  # `latest`); on a pull request, a newer push cancels the older build.
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PUSH: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - image: tour-guide-api
+            context: backend
+          - image: tour-guide-web
+            context: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Image names must be lowercase (the owner is Victoria23-1998).
+      - name: Image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: env.PUSH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # linux/amd64 only (the runner's own platform), like the e2-micro. An Arm server would need
+      # `platforms: linux/amd64,linux/arm64` here.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          push: ${{ env.PUSH == 'true' }}
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          # Links the image to this repository on GitHub.
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  # Moves `latest` to this commit for both images, only after both were pushed.
+  latest:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag both images as latest
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          for image in tour-guide-api tour-guide-web; do
+            docker buildx imagetools create \
+              --tag "ghcr.io/$owner/$image:latest" "ghcr.io/$owner/$image:$GITHUB_SHA"
+          done
